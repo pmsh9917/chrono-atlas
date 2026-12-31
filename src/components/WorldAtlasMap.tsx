@@ -388,11 +388,16 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
             const interp = geoInterpolate(arc.from, arc.to);
             const steps = 28;
             ctx.beginPath();
+            let prevB: [number, number] | null = null;
             for (let i = 0; i <= steps; i++) {
               const p = projection(interp(i / steps));
               if (!p) continue;
-              if (i === 0) ctx.moveTo(p[0], p[1]);
-              else ctx.lineTo(p[0], p[1]);
+              if (i === 0 || (prevB && Math.abs(p[0] - prevB[0]) > size.width * 0.35)) {
+                ctx.moveTo(p[0], p[1]);
+              } else {
+                ctx.lineTo(p[0], p[1]);
+              }
+              prevB = p;
             }
             ctx.strokeStyle = 'rgba(251, 191, 36, 0.76)';
             ctx.lineWidth = 2.2 / t.k;
@@ -603,11 +608,16 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
             ctx.beginPath();
             let prevPt: [number, number] | null = null;
             let lastPt: [number, number] | null = null;
+            let prevStepPt: [number, number] | null = null;
             for (let i = 0; i <= steps; i++) {
               const pt = projection(interp(i / steps));
               if (!pt) continue;
-              if (i === 0) ctx.moveTo(pt[0], pt[1]);
-              else ctx.lineTo(pt[0], pt[1]);
+              if (i === 0 || (prevStepPt && Math.abs(pt[0] - prevStepPt[0]) > size.width * 0.35)) {
+                ctx.moveTo(pt[0], pt[1]);
+              } else {
+                ctx.lineTo(pt[0], pt[1]);
+              }
+              prevStepPt = pt;
               if (i === steps - 1) prevPt = pt;
               if (i === steps) lastPt = pt;
             }
@@ -799,22 +809,31 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
       );
   }, [mode, activeEvents, projection, transform, size.width, size.height]);
 
-  // Project action battle/revolution floating badges
+  // Project action battle/revolution floating badges with simple vertical de-overlap
   const projectedActionLabels = useMemo(() => {
     if (mode !== 'history' || activeActions.length === 0) return [];
+    const placed: { x: number; y: number }[] = [];
     return activeActions
       .map((act) => {
-        const midCoord =
-          act.from[0] === act.to[0] && act.from[1] === act.to[1]
-            ? act.from
-            : geoInterpolate(act.from, act.to)(0.52);
-        const p = projection(midCoord);
+        const isStationary = act.from[0] === act.to[0] && act.from[1] === act.to[1];
+        // For antimeridian-crossing Pacific arcs, anchor badge near the target side so it stays legible
+        const crossesDateLine = Math.abs(act.from[0] - act.to[0]) > 180;
+        const anchorCoord = isStationary
+          ? act.from
+          : crossesDateLine
+          ? act.to
+          : geoInterpolate(act.from, act.to)(0.52);
+        const p = projection(anchorCoord);
         if (!p) return null;
-        return {
-          act,
-          x: p[0] * transform.k + transform.x,
-          y: p[1] * transform.k + transform.y,
-        };
+        const x = p[0] * transform.k + transform.x;
+        let y = p[1] * transform.k + transform.y;
+        for (const prev of placed) {
+          if (Math.abs(prev.x - x) < 170 && Math.abs(prev.y - y) < 26) {
+            y -= 26;
+          }
+        }
+        placed.push({ x, y });
+        return { act, x, y };
       })
       .filter(Boolean) as { act: HistoricalAction; x: number; y: number }[];
   }, [mode, activeActions, projection, transform]);
@@ -1044,12 +1063,12 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
         })}
       </svg>
 
-      {/* Live Action News Ticker Banner (Shows erupting wars/revolutions/voyages at current year!) */}
+      {/* Live Action News Ticker Banner (Docked cleanly above the Timeline Dock!) */}
       {mode === 'history' && activeActions.length > 0 && (
-        <div className="pointer-events-none fixed left-1/2 -translate-x-1/2 bottom-[154px] md:bottom-[142px] z-20 max-w-2xl px-3 hidden sm:flex items-center gap-2">
-          <div className="atlas-glass rounded-full px-4 py-1.5 flex items-center gap-2.5 border border-rose-400/35 shadow-xl">
+        <div className="pointer-events-none fixed left-1/2 -translate-x-1/2 bottom-[206px] z-30 max-w-2xl px-3 hidden sm:flex items-center gap-2">
+          <div className="atlas-glass rounded-full px-4 py-1.5 flex items-center gap-2.5 border border-rose-400/40 shadow-2xl">
             <span className="w-2 h-2 rounded-full bg-rose-400 animate-ping shrink-0" />
-            <span className="text-[11px] font-bold text-white truncate max-w-[460px]">
+            <span className="text-[11px] font-bold text-white truncate max-w-[480px]">
               {activeActions.map((a) => a.label).join('  ·  ')}
             </span>
           </div>
