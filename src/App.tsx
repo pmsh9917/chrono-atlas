@@ -31,6 +31,7 @@ import {
 import { getStoredGeminiKey } from './services/geminiService';
 import {
   SLIDER_MAX,
+  TIMELINE_START_YEAR,
   sliderToPosition,
   yearToSlider,
   prologueStageToSlider,
@@ -52,6 +53,9 @@ const CATEGORY_LIST: (EventCategory | 'all')[] = [
   'economy',
 ];
 
+// 폰에서는 정보창이 지도 전체를 덮으므로, 연도 이동만으로는 저절로 열지 않는다
+const isWideScreen = () => window.innerWidth >= 768;
+
 export function App() {
   // Start at Creation Prologue Stage 0 (천지창조)
   const [sliderPos, setSliderPos] = useState<number>(8);
@@ -71,7 +75,7 @@ export function App() {
   const [polities, setPolities] = useState<PolityFeatureCollection | null>(null);
 
   // Selection & Drawer state
-  const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(isWideScreen);
   const [drawerMode, setDrawerMode] = useState<DrawerMode>('prologue');
   const [selectedEvent, setSelectedEvent] = useState<HistoricalEvent | null>(null);
   const [clickedLocation, setClickedLocation] = useState<ClickedLocationContext | null>(null);
@@ -155,7 +159,7 @@ export function App() {
     let last = performance.now();
 
     const tick = (now: number) => {
-      const dt = Math.min(0.1, (now - last) / 1000);
+      const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
       last = now;
 
       setSliderPos((prev) => {
@@ -242,7 +246,7 @@ export function App() {
     setClickedLocation(null);
     setSelectedEvent(null);
     setDrawerMode('feed');
-    setDrawerOpen(true);
+    if (isWideScreen()) setDrawerOpen(true);
   }, []);
 
   const handleJumpToPrologueStage = useCallback((stageIdx: number) => {
@@ -250,7 +254,7 @@ export function App() {
     setSelectedMonth(null);
     setSliderPos(prologueStageToSlider(stageIdx));
     setDrawerMode('prologue');
-    setDrawerOpen(true);
+    if (isWideScreen()) setDrawerOpen(true);
   }, []);
 
   const handleSelectEvent = useCallback(
@@ -330,11 +334,13 @@ export function App() {
         let nextY = currentYear;
         if (nextM > 12) {
           nextM = 1;
-          nextY = Math.min(2026, nextY + 1);
+          nextY += 1;
         } else if (nextM < 1) {
           nextM = 12;
-          nextY = Math.max(-3000, nextY - 1);
+          nextY -= 1;
         }
+        // 양 끝에서 연도만 자르면 12월 다음이 같은 해 1월이 되어 거꾸로 간다
+        if (nextY > 2026 || nextY < TIMELINE_START_YEAR) return;
         if (nextY === 0) nextY = direction > 0 ? 1 : -1;
         setSelectedMonth(nextM);
         setSliderPos(yearToSlider(nextY));
@@ -349,7 +355,7 @@ export function App() {
           setSliderPos(SLIDER_MAX);
         }
       } else {
-        const prevEv = [...ALL_EVENTS].reverse().find((e) => e.year < currentYear);
+        const prevEv = [...ALL_EVENTS].reverse().find((e) => e.year < currentYear && e.year >= TIMELINE_START_YEAR);
         if (prevEv) {
           setSliderPos(yearToSlider(prevEv.year));
         } else {
@@ -402,6 +408,7 @@ export function App() {
         selectedPolityName={clickedLocation?.polityRawName || null}
         clickedCoord={clickedCoord}
         cameraTarget={cameraTarget}
+        drawerOpen={drawerOpen}
         onSelectEvent={(ev) => handleSelectEvent(ev, false)}
         onMapLocationClick={handleMapLocationClick}
         onProloguePointClick={() => {

@@ -1,14 +1,16 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { topology } from 'topojson-server';
-import { presimplify, simplify, quantile } from 'topojson-simplify';
-import { quantize, feature as topoFeature } from 'topojson-client';
+import { feature as topoFeature } from 'topojson-client';
 import { geoArea } from 'd3-geo';
 
+// 원본에 없는 해(-2333, 676, 698, 936, 1368, 1910, 1992)는 가장 가까운 원본에 한반도 도형을 바꿔 넣어 만든다.
+// 원본 간격이 100년이라 그대로 쓰면 AD 750년에 고구려·백제가, 950년에 신라·발해가 남기 때문이다.
 const SNAPSHOTS = [
   { year: -10000, file: 'world_bc10000.geojson' },
   { year: -5000, file: 'world_bc5000.geojson' },
   { year: -3000, file: 'world_bc3000.geojson' },
+  { year: -2333, file: 'world_bc3000.geojson' },
   { year: -2000, file: 'world_bc2000.geojson' },
   { year: -1500, file: 'world_bc1500.geojson' },
   { year: -1000, file: 'world_bc1000.geojson' },
@@ -26,14 +28,17 @@ const SNAPSHOTS = [
   { year: 400, file: 'world_400.geojson' },
   { year: 500, file: 'world_500.geojson' },
   { year: 600, file: 'world_600.geojson' },
-  { year: 700, file: 'world_700.geojson' },
+  { year: 676, file: 'world_600.geojson' },
+  { year: 698, file: 'world_700.geojson' },
   { year: 800, file: 'world_800.geojson' },
   { year: 900, file: 'world_900.geojson' },
+  { year: 936, file: 'world_900.geojson' },
   { year: 1000, file: 'world_1000.geojson' },
   { year: 1100, file: 'world_1100.geojson' },
   { year: 1200, file: 'world_1200.geojson' },
   { year: 1279, file: 'world_1279.geojson' },
   { year: 1300, file: 'world_1300.geojson' },
+  { year: 1368, file: 'world_1400.geojson' },
   { year: 1400, file: 'world_1400.geojson' },
   { year: 1492, file: 'world_1492.geojson' },
   { year: 1500, file: 'world_1500.geojson' },
@@ -47,13 +52,14 @@ const SNAPSHOTS = [
   { year: 1815, file: 'world_1815.geojson' },
   { year: 1880, file: 'world_1880.geojson' },
   { year: 1900, file: 'world_1900.geojson' },
+  { year: 1910, file: 'world_1900.geojson' },
   { year: 1914, file: 'world_1914.geojson' },
   { year: 1920, file: 'world_1920.geojson' },
   { year: 1930, file: 'world_1930.geojson' },
   { year: 1938, file: 'world_1938.geojson' },
   { year: 1945, file: 'world_1945.geojson' },
   { year: 1960, file: 'world_1960.geojson' },
-  { year: 1994, file: 'world_1994.geojson' },
+  { year: 1992, file: 'world_1994.geojson' },
   { year: 2000, file: 'world_2000.geojson' },
   { year: 2010, file: 'world_2010.geojson' },
 ];
@@ -131,22 +137,68 @@ async function loadCrispKoreaGeoms() {
 }
 
 let koreaGeoms = null;
+let borrowed = null;
+
+const sourceCache = new Map();
+
+// 같은 원본을 여러 해가 쓰므로 한 번만 받는다
+function fetchSource(file) {
+  if (!sourceCache.has(file)) {
+    sourceCache.set(
+      file,
+      fetch(BASE_URL + file, { headers: { 'User-Agent': 'chrono-atlas-builder' } }).then((res) => {
+        if (!res.ok) throw new Error(`Failed to fetch ${file}: ${res.status}`);
+        return res.json();
+      })
+    );
+  }
+  return sourceCache.get(file);
+}
+
+async function borrowGeometry(file, name) {
+  const geo = await fetchSource(file);
+  const found = geo.features.find((f) => f.geometry && f.properties?.NAME === name);
+  if (!found) throw new Error(`${file} has no "${name}"`);
+  return fixGeometryWinding(found.geometry);
+}
+
+// 원본에 한반도가 비었거나 틀린 해에 끼워 넣을 도형
+async function loadBorrowedKoreaGeoms() {
+  return {
+    gojoseonEarly: await borrowGeometry('world_bc2000.geojson', 'Koreans'),
+    gojoseonLate: await borrowGeometry('world_bc400.geojson', 'Gojoseon'),
+    unifiedSilla: await borrowGeometry('world_800.geojson', 'Silia'),
+    balhae: await borrowGeometry('world_800.geojson', 'Parhae'),
+  };
+}
+
+function borrowedKoreaFeatures(year) {
+  const make = (n, geometry) => ({ type: 'Feature', properties: { n, k: 1 }, geometry });
+  if (year === -2333) return [make('Gojoseon', borrowed.gojoseonEarly)];
+  if ([-500, -323, -300, -200].includes(year)) return [make('Gojoseon', borrowed.gojoseonLate)];
+  if (year === 676) return [make('Silla', borrowed.unifiedSilla)];
+  if (year === 698) {
+    return [make('Balhae', borrowed.balhae), make('Silla', borrowed.unifiedSilla)];
+  }
+  return [];
+}
+
+// 끼워 넣은 도형과 겹치는 원본 이름
+const REPLACED_NAMES = {
+  676: ['silla', 'paekche'],
+  698: ['silla', 'paekche', 'koguryo'],
+  936: ['silla'],
+};
 
 async function processSnapshot(snap) {
   const outFile = `y_${snap.year < 0 ? 'bc' + Math.abs(snap.year) : snap.year}.topo.json`;
   const outPath = path.join(OUT_DIR, outFile);
 
-  const res = await fetch(BASE_URL + snap.file, {
-    headers: { 'User-Agent': 'chrono-atlas-builder' },
-  });
-  if (!res.ok) {
-    throw new Error(`Failed to fetch ${snap.file}: ${res.status}`);
-  }
-  const geo = await res.json();
+  const geo = await fetchSource(snap.file);
 
   const cleanedFeatures = [];
   const replaceFullKorea =
-    (snap.year >= 918 && snap.year <= 1909) || // Goryeo, Joseon, Korean Empire
+    (snap.year >= 918 && snap.year <= 1910) || // Goryeo, Joseon, Korean Empire
     (snap.year >= 1945 && snap.year <= 2010); // Divided modern Korea (crisp 50m shapes)
 
   for (const f of geo.features || []) {
@@ -162,12 +214,14 @@ async function processSnapshot(snap) {
 
     // Historical accuracy fix #1: In upstream world_1400.geojson, China is mistakenly labeled "Great Khanate"
     // even though Ming Dynasty overthrew Yuan in 1368!
-    if (snap.year === 1400 && name === 'Great Khanate') {
+    if ((snap.year === 1400 || snap.year === 1368) && name === 'Great Khanate') {
       name = 'Ming Empire';
       subjectTo = '';
     }
+    // 원본의 오타. 그대로 두면 통일신라가 이름 없는 부족으로 나온다
+    if (name === 'Silia') name = 'Silla';
     // Upstream world_1400 also had "Shogun Japan (Kamakura)" instead of Ashikaga/Muromachi Shogunate
-    if (snap.year === 1400 && name === 'Shogun Japan (Kamakura)') {
+    if ((snap.year === 1400 || snap.year === 1368) && name === 'Shogun Japan (Kamakura)') {
       name = 'Japan (Muromachi Shogunate)';
     }
 
@@ -186,6 +240,8 @@ async function processSnapshot(snap) {
       continue;
     }
 
+    if (REPLACED_NAMES[snap.year]?.includes(lowerName)) continue;
+
     const fixedGeom = fixGeometryWinding(f.geometry);
     // Drop degenerate tiny/broken features that still exceed hemisphere
     if (geoArea(fixedGeom) > 2 * Math.PI) continue;
@@ -203,6 +259,7 @@ async function processSnapshot(snap) {
   }
 
   // Historical accuracy fix #2: Inject crisp, accurate Korean Peninsula geometries on top!
+  cleanedFeatures.push(...borrowedKoreaFeatures(snap.year));
   if (koreaGeoms) {
     if (snap.year >= 918 && snap.year <= 1391) {
       // Goryeo (even during 1279-1356 Yuan interference, Goryeo remained an independent kingdom!)
@@ -227,6 +284,13 @@ async function processSnapshot(snap) {
       cleanedFeatures.push({
         type: 'Feature',
         properties: { n: 'Korean Empire', k: 1 },
+        geometry: koreaGeoms.unified,
+      });
+    } else if (snap.year >= 1910 && snap.year <= 1938) {
+      // 일본 제국 도형 하나에 묻히지 않도록 식민지 한반도를 따로 표시한다
+      cleanedFeatures.push({
+        type: 'Feature',
+        properties: { n: 'Korea (Japanese rule)', s: 'Empire of Japan', k: 1 },
         geometry: koreaGeoms.unified,
       });
     } else if (snap.year === 1945) {
@@ -281,6 +345,7 @@ async function processSnapshot(snap) {
 async function main() {
   await fs.mkdir(OUT_DIR, { recursive: true });
   koreaGeoms = await loadCrispKoreaGeoms();
+  borrowed = await loadBorrowedKoreaGeoms();
 
   // Copy BOTH 50m (fast initial load) AND 10m (ultra-sharp zoom-in detail!) Natural Earth landmasses
   await fs.copyFile(

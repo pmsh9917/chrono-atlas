@@ -55,9 +55,7 @@ export async function askGeminiDirect(
   systemInstruction: string,
   history: GeminiChatMessage[]
 ): Promise<string> {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-    apiKey.trim()
-  )}`;
+  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent';
 
   const payload = {
     system_instruction: {
@@ -69,13 +67,15 @@ export async function askGeminiDirect(
     })),
     generationConfig: {
       temperature: 0.7,
-      maxOutputTokens: 1400,
+      // 생각하는 토큰도 이 한도에 들어가므로, 작게 잡으면 답이 잘리거나 빈 채로 온다
+      maxOutputTokens: 8192,
     },
   };
 
   const res = await fetch(endpoint, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    // 키를 주소에 넣으면 기록에 남을 수 있어 헤더로 보낸다
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey.trim() },
     body: JSON.stringify(payload),
   });
 

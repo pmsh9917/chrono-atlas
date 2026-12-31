@@ -93,9 +93,14 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
       ? `pro:${prologueStage.id}`
       : 'feed';
 
+  // 답을 기다리는 사이 다른 사건을 누르면, 늦게 온 답이 새 사건 밑에 붙지 않게 막는다
+  const latestSubjectRef = useRef(subjectKey);
+
   useEffect(() => {
+    latestSubjectRef.current = subjectKey;
     setAiMessages([]);
     setAiError(null);
+    setAiLoading(false);
     setFollowUp('');
   }, [subjectKey]);
 
@@ -121,7 +126,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
     if (drawerMode === 'prologue' && prologueStage) {
       return {
         subject: `${prologueStage.title} (${prologueStage.timeLabel})`,
-        searchQuery: `${prologueStage.title} 과학 역사`,
+        searchQuery: `${prologueStage.title} 창세기`,
         context: `시기: ${prologueStage.timeLabel}\n제목: ${prologueStage.title}\n요약: ${prologueStage.summary}\n영향: ${prologueStage.impact}`,
       };
     }
@@ -145,6 +150,8 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
       customQuestion ||
       `"${deepMeta.subject}"에 대해 핵심 배경, 당시 세계사·한국사와의 연관성, 그리고 흥미로운 역사적 비하인드를 알기 쉽게 정리해줘.`;
 
+    const askedSubject = subjectKey;
+    const isStale = () => latestSubjectRef.current !== askedSubject;
     const nextHistory: GeminiChatMessage[] = [...aiMessages, { role: 'user', text: userText }];
     setAiMessages(nextHistory);
     setAiLoading(true);
@@ -153,11 +160,13 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
     try {
       const sys = `당신은 세계사와 한국사에 정통한 친절하고 박식한 역사 해설가(크로노 아틀라스 AI 튜터)입니다. 한국어로 명확하고 흥미롭게 핵심만 구조화해 답하세요.\n\n[현재 지도 컨텍스트]\n${deepMeta.context}`;
       const reply = await askGeminiDirect(key, sys, nextHistory);
+      if (isStale()) return;
       setAiMessages([...nextHistory, { role: 'model', text: reply }]);
     } catch (err) {
+      if (isStale()) return;
       setAiError(err instanceof Error ? err.message : 'Gemini 호출 중 오류가 발생했습니다.');
     } finally {
-      setAiLoading(false);
+      if (!isStale()) setAiLoading(false);
     }
   };
 
@@ -283,7 +292,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
   );
 
   return (
-    <aside className="fixed top-[76px] right-3 md:right-4 bottom-[154px] md:bottom-[142px] w-[calc(100vw-24px)] sm:w-[375px] md:w-[400px] z-30 atlas-glass rounded-2xl flex flex-col overflow-hidden shadow-2xl">
+    <aside className="fixed top-[76px] right-3 md:right-4 bottom-[230px] md:bottom-[178px] 2xl:bottom-[142px] w-[calc(100vw-24px)] sm:w-[375px] md:w-[400px] z-30 atlas-glass rounded-2xl flex flex-col overflow-hidden shadow-2xl">
       {/* Drawer Header */}
       <div className="px-4 py-3 border-b border-slate-800/90 flex items-center justify-between gap-2 shrink-0 bg-slate-950/40">
         <div className="flex items-center gap-2 min-w-0">
@@ -463,7 +472,8 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
               <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
                 <span className="flex items-center gap-1 font-mono-num text-cyan-300">
                   <Compass className="w-3 h-3" />
-                  {clickedLocation.lat.toFixed(2)}°N, {clickedLocation.lng.toFixed(2)}°E
+                  {Math.abs(clickedLocation.lat).toFixed(2)}°{clickedLocation.lat < 0 ? 'S' : 'N'},{' '}
+                  {Math.abs(clickedLocation.lng).toFixed(2)}°{clickedLocation.lng < 0 ? 'W' : 'E'}
                 </span>
                 <span className="font-mono-num">{formatYear(currentYear, selectedMonth)}</span>
               </div>

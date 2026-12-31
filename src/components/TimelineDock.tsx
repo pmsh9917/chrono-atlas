@@ -98,14 +98,15 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
             <button
               onClick={onTogglePlay}
               title="시간 재생 / 일시정지 (Space)"
-              className={`h-9 px-4 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-lg ${
+              className={`h-9 px-3 sm:px-4 shrink-0 whitespace-nowrap rounded-xl font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-lg ${
                 isPlaying
                   ? 'bg-amber-500/90 hover:bg-amber-400 text-slate-950 shadow-amber-500/25'
                   : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-cyan-500/25'
               }`}
             >
               {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current" />}
-              <span>{isPlaying ? '일시정지' : '시간 흐르기'}</span>
+              <span className="sm:hidden">{isPlaying ? '정지' : '재생'}</span>
+              <span className="hidden sm:inline">{isPlaying ? '일시정지' : '시간 흐르기'}</span>
             </button>
 
             <button
@@ -117,13 +118,13 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
             </button>
 
             {/* Speed Selector */}
-            <div className="ml-1 flex items-center gap-1 bg-slate-900/80 border border-slate-700/60 rounded-xl px-2 py-1">
+            <div className="sm:ml-1 flex items-center sm:gap-1 bg-slate-900/80 border border-slate-700/60 rounded-xl px-1 sm:px-2 py-1">
               <Gauge className="w-3.5 h-3.5 text-cyan-400 hidden sm:block" />
               {SPEEDS.map((sp) => (
                 <button
                   key={sp}
                   onClick={() => onSpeedChange(sp)}
-                  className={`px-1.5 py-0.5 rounded-md text-[11px] font-mono-num transition cursor-pointer ${
+                  className={`px-1 sm:px-1.5 py-0.5 rounded-md text-[11px] font-mono-num transition cursor-pointer ${
                     speed === sp
                       ? 'bg-cyan-500/30 text-cyan-200 font-bold'
                       : 'text-slate-400 hover:text-slate-200'

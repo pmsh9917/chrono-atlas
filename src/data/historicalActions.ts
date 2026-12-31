@@ -493,7 +493,7 @@ export const HISTORICAL_ACTIONS: HistoricalAction[] = [
     from: [-157.9, 21.4],
     to: [132.5, 34.4],
     color: '#22d3ee',
-    description: '미드웨이·오키나와·원폭 투하 후 1945년 8월 15일 일본 항복 및 한국 광복',
+    description: '미드웨이 승리(1942) 이후 섬들을 되찾으며 진격, 오키나와 전투와 원폭 투하 뒤 1945년 8월 15일 일본 항복 및 한국 광복',
   },
 
   // === 냉전 · 한국전쟁 · 현대 ===

@@ -24,6 +24,8 @@ const SEGMENTS: { p0: number; p1: number; y0: number; y1: number }[] = [
 
 export const PROLOGUE_SLIDER_MAX = 140;
 export const SLIDER_MAX = 1000;
+/** 역사 구간의 첫 해. 이보다 이른 사건으로 이동하면 이 해로 잘려 ←가 제자리에 멈춘다 */
+export const TIMELINE_START_YEAR = -3000;
 
 export type TimelinePosition =
   | { mode: 'prologue'; stageIndex: number; sliderPos: number }

@@ -1,4 +1,5 @@
 import type { PolityInfo } from '../types/history';
+import { POLITY_NAME_KO, translateOwnedName } from './polityNames';
 
 export const POLITY_LORE: PolityInfo[] = [
   // === KOREA ===
@@ -398,7 +399,7 @@ export const POLITY_LORE: PolityInfo[] = [
     region: 'middle_east',
     color: '#059669',
     summary: '우마이야·아바스 왕조 시대에 스페인에서 인도까지 아우르며 수학·천문학·의학의 이슬람 황금기를 꽃피웠습니다.',
-    notableFigures: ['무함마드', '하룬 알라시드', '알콰리즈미'],
+    notableFigures: ['아부 바크르', '하룬 알라시드', '알콰리즈미'],
     aliases: ['Umayyad Caliphate', 'Abbasid Caliphate', 'Fatimid Caliphate', 'Rashidun Caliphate'],
   },
   {
@@ -677,118 +678,170 @@ for (const p of POLITY_LORE) {
   }
 }
 
-/**
- * Year-aware resolver for Korean & world polities so generic "Korea" polygons
- * show the exact historical dynasty (고조선/통일신라/고려/조선/대한제국).
- */
-export function resolvePolityDisplay(rawName: string | null | undefined, year: number): {
+interface ResolvedPolity {
   nameKo: string;
   nameEn: string;
   info: PolityInfo | null;
   color: string;
   isRecognizedState: boolean;
-} {
+}
+
+/**
+ * 설명 카드가 맞는 기간. 같은 이름이 후대에도 쓰이므로(튀르키예·이란·북마케도니아)
+ * 기간을 벗어나면 이름만 보여 주고 옛 왕조의 설명은 붙이지 않는다.
+ */
+const LORE_YEARS: Record<string, [number, number]> = {
+  gojoseon: [-2333, -108],
+  goguryeo: [-37, 668],
+  baekje: [-18, 660],
+  silla: [-57, 935],
+  balhae: [698, 926],
+  goryeo: [918, 1392],
+  joseon: [1392, 1897],
+  korean_empire: [1897, 1910],
+  south_korea: [1945, 9999],
+  north_korea: [1945, 9999],
+  han: [-206, 220],
+  tang: [618, 907],
+  song: [960, 1279],
+  mongol: [1206, 1502],
+  ming: [1368, 1644],
+  qing: [1616, 1912],
+  china: [1949, 9999],
+  roman: [-509, 480],
+  macedon: [-336, -300],
+  ottoman: [1299, 1922],
+  persia: [-550, 651],
+  uk: [1707, 9999],
+  spain: [1479, 9999],
+  germany: [1701, 9999],
+  russia: [1547, 9999],
+};
+
+const loreByKey = (key: string): PolityInfo | null => POLITY_LORE.find((p) => p.key === key) || null;
+
+function loreForYear(info: PolityInfo | null, year: number): PolityInfo | null {
+  if (!info) return null;
+  const range = LORE_YEARS[info.key];
+  return !range || (year >= range[0] && year <= range[1]) ? info : null;
+}
+
+const JAPAN_RULE_KO = '일제강점기 한반도';
+
+/**
+ * 국경 스냅숏은 수십 년에서 수백 년 간격이라, 그 사이에 바뀐 나라는 연도로 이름을 고친다.
+ * 반환값: [한국어 이름, 설명 카드 key]
+ */
+function nameChangedByYear(lower: string, year: number): [string, string?] | null {
+  switch (lower) {
+    case 'korea':
+    case 'koreans':
+    case 'paleo-koreans':
+    case 'gojoseon':
+      return year < -108 ? ['고조선', 'gojoseon'] : ['한사군과 여러 나라'];
+    case 'koguryo':
+      return year >= 668 ? ['옛 고구려 땅 (당 안동도호부)'] : null;
+    case 'paekche':
+      return year >= 660 ? ['옛 백제 땅 (당 웅진도독부)'] : null;
+    case 'silla':
+      if (year >= 900) return ['후삼국 (신라·후백제·후고구려)', 'silla'];
+      return year >= 676 ? ['통일신라', 'silla'] : null;
+    case 'parhae':
+    case 'balhae':
+      return year >= 926 ? ['거란 (요나라)'] : null;
+    case 'goryeo':
+      return year >= 1392 ? ['조선', 'joseon'] : null;
+    case 'joseon':
+      return year >= 1897 ? ['대한제국', 'korean_empire'] : null;
+    case 'korean empire':
+      return year >= 1910 ? [JAPAN_RULE_KO] : null;
+    case 'korea (japanese rule)':
+      return [JAPAN_RULE_KO];
+    case 'korea (usa)':
+      return year >= 1948 ? ['대한민국', 'south_korea'] : null;
+    case 'korea (ussr)':
+      return year >= 1948 ? ['북한 (조선민주주의인민공화국)', 'north_korea'] : null;
+    case 'japan (usa)':
+      return year >= 1952 ? ['일본', 'japan'] : null;
+    case 'germany (soviet)':
+      return year >= 1949 ? ['동독', 'germany'] : null;
+    case 'germany (uk)':
+    case 'germany (usa)':
+    case 'germany (france)':
+      return year >= 1949 ? ['서독', 'germany'] : null;
+    case 'jin':
+      return year < 317 ? ['진(晉)나라 (서진)'] : ['진(晉)나라 (동진)'];
+    case 'sui empire':
+      return year >= 618 ? ['당나라', 'tang'] : null;
+    case 'tang empire':
+      if (year >= 960) return ['송나라', 'song'];
+      return year >= 907 ? ['오대십국 (중국)'] : null;
+    case 'yamato':
+      return year >= 794 ? ['일본 (헤이안 시대)', 'japan'] : null;
+    case 'sasanian empire':
+    case 'sasanian dependencies':
+      return year >= 651 ? ['이슬람 칼리파 제국 (옛 사산 페르시아)', 'caliphate'] : null;
+    case 'liao':
+      if (year >= 1234) return ['몽골 제국', 'mongol'];
+      return year >= 1125 ? ['금나라 (여진)'] : null;
+    case 'song empire':
+      return year >= 1127 ? ['남송', 'song'] : null;
+    case 'manchu empire':
+    case 'qing empire':
+      return year >= 1912 ? ['중화민국 (중국)'] : null;
+    case 'manchuria':
+      if (year >= 1949) return ['중국 (만주)', 'china'];
+      if (year >= 1945) return ['만주'];
+      return year >= 1932 ? ['만주국 (일본의 괴뢰국)'] : ['중화민국 (만주)'];
+    case 'china':
+      return year < 1949 ? ['중화민국 (중국)'] : null;
+    case 'zaire':
+      return [year < 1960 ? '벨기에령 콩고' : year >= 1971 && year < 1997 ? '자이르' : '콩고민주공화국'];
+    case 'macedonia':
+      return year > 1900 ? ['북마케도니아'] : null;
+    case 'mali':
+      return year > 1900 ? ['말리'] : null;
+    default:
+      return null;
+  }
+}
+
+/** 지도 원본의 영문 이름과 연도로 한국어 이름, 설명 카드, 색을 정한다 */
+export function resolvePolityDisplay(rawName: string | null | undefined, year: number): ResolvedPolity {
   const clean = (rawName || '').trim();
   if (!clean) {
     return { nameKo: '해양 · 공해', nameEn: 'Ocean', info: null, color: '#1e293b', isRecognizedState: false };
   }
 
   const lower = clean.toLowerCase();
+  const aliasLore = ALIAS_TO_LORE.get(lower) || null;
+  const recognized = (nameKo: string, info: PolityInfo | null, color?: string): ResolvedPolity => ({
+    nameKo,
+    nameEn: clean,
+    info: loreForYear(info, year),
+    color: color ?? info?.color ?? hashPolityColor(clean),
+    isRecognizedState: true,
+  });
 
-  // Context-aware Korean peninsula naming
-  if (lower === 'korea' || lower === 'koreans' || lower === 'paleo-koreans') {
-    let key = 'joseon';
-    if (year <= -108) key = 'gojoseon';
-    else if (year >= 676 && year < 918) key = 'silla';
-    else if (year >= 918 && year < 1392) key = 'goryeo';
-    else if (year >= 1392 && year < 1897) key = 'joseon';
-    else if (year >= 1897 && year <= 1910) key = 'korean_empire';
-    else if (year > 1945) key = 'south_korea';
-
-    const info = POLITY_LORE.find((p) => p.key === key) || null;
-    if (info) {
-      return {
-        nameKo: year >= 676 && year < 918 ? '통일신라' : info.nameKo,
-        nameEn: info.nameEn,
-        info,
-        color: info.color,
-        isRecognizedState: true,
-      };
-    }
+  const changed = nameChangedByYear(lower, year);
+  if (changed) {
+    const [nameKo, key] = changed;
+    // 일제강점기는 일본 본토와 같은 색이라야 식민 지배가 지도에서 읽힌다
+    if (nameKo === JAPAN_RULE_KO) return recognized(nameKo, null, loreByKey('japan')?.color);
+    return recognized(nameKo, key ? loreByKey(key) : null);
   }
 
-  // Unified Silla after 676
-  if (lower === 'silla' && year >= 676) {
-    const info = POLITY_LORE.find((p) => p.key === 'silla')!;
-    return { nameKo: '통일신라', nameEn: 'Unified Silla', info, color: info.color, isRecognizedState: true };
+  const translate = (n: string) => POLITY_NAME_KO.get(n.toLowerCase()) ?? NAME_KO_MAP[n];
+  const nameKo = translate(clean) ?? translateOwnedName(clean, translate);
+  if (nameKo) return recognized(nameKo, aliasLore);
+  if (aliasLore) return recognized(aliasLore.nameKo, aliasLore);
+
+  // 원본에 이름 대신 기호나 번호만 적힌 곳
+  if (/^[?\d]+$|^unclaimed$/i.test(clean)) {
+    return { nameKo: '기록이 분명하지 않은 지역', nameEn: clean, info: null, color: '#243247', isRecognizedState: false };
   }
 
-  // Republic of China after 1912 Xinhai Revolution
-  if (lower === 'manchu empire' && year >= 1912) {
-    const info = POLITY_LORE.find((p) => p.key === 'china') || null;
-    return {
-      nameKo: '중화민국 (중국)',
-      nameEn: 'Republic of China',
-      info,
-      color: '#ef4444',
-      isRecognizedState: true,
-    };
-  }
-
-  // Exact lore match
-  const matchedLore = ALIAS_TO_LORE.get(lower);
-  if (matchedLore) {
-    const exactKo = NAME_KO_MAP[clean] || matchedLore.nameKo;
-    return {
-      nameKo: exactKo,
-      nameEn: clean,
-      info: matchedLore,
-      color: matchedLore.color,
-      isRecognizedState: true,
-    };
-  }
-
-  // Direct Korean dictionary match (known historical states, empires, countries)
-  if (NAME_KO_MAP[clean]) {
-    return {
-      nameKo: NAME_KO_MAP[clean],
-      nameEn: clean,
-      info: null,
-      color: hashPolityColor(clean),
-      isRecognizedState: true,
-    };
-  }
-
-  // Partial substring match for major empires (e.g. "Spanish Florida", "British Canada")
-  for (const [alias, lore] of ALIAS_TO_LORE.entries()) {
-    if (alias.length >= 5 && lower.includes(alias)) {
-      return {
-        nameKo: `${lore.nameKo}령`,
-        nameEn: clean,
-        info: lore,
-        color: lore.color,
-        isRecognizedState: true,
-      };
-    }
-  }
-
-  // Recognized state keywords (Empire, Kingdom, Sultanate, Caliphate, Republic, Dynasty, Khanate, Duchy, Colony)
-  const stateKeyword =
-    /(empire|kingdom|sultanate|caliphate|republic|dynasty|khanate|shogunate|duchy|principality|viceroyalty|dominion|confederation|federation|commonwealth|colony|protectorate|tsardom|emirate|states|union)/i.test(
-      clean
-    );
-
-  if (stateKeyword) {
-    return {
-      nameKo: clean,
-      nameEn: clean,
-      info: null,
-      color: hashPolityColor(clean),
-      isRecognizedState: true,
-    };
-  }
-
-  // Otherwise: minor indigenous/tribal/prehistoric area (keep subtle & clutter-free on map!)
+  // 사전에 없는 이름은 작은 부족·문화권뿐이다. 지도에서는 흐리게만 칠한다
   return {
     nameKo: `${clean} (지역 부족·토착 권역)`,
     nameEn: clean,

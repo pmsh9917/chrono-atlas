@@ -1,7 +1,7 @@
 import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { FeatureCollection, Feature, Geometry, Position } from 'geojson';
-import { geoContains, geoArea } from 'd3-geo';
+import { geoContains, geoArea, geoBounds } from 'd3-geo';
 import type { MapSnapshotMeta } from '../types/history';
 
 export interface PolityFeatureProps {
@@ -172,6 +172,22 @@ export function prefetchAdjacentSnapshots(snapshots: MapSnapshotMeta[], currentM
   }
 }
 
+const boundsCache = new WeakMap<PolityFeature, [[number, number], [number, number]]>();
+
+// 마우스가 움직일 때마다 모든 나라의 꼭짓점을 검사하면 0.2초씩 멈춘다. 사각 범위로 먼저 거른다
+function mayContain(f: PolityFeature, lng: number, lat: number): boolean {
+  let b = boundsCache.get(f);
+  if (!b) {
+    b = geoBounds(f);
+    boundsCache.set(f, b);
+  }
+  const [[west, south], [east, north]] = b;
+  const x = ((((lng + 180) % 360) + 360) % 360) - 180;
+  if (lat < south - 0.01 || lat > north + 0.01) return false;
+  // 날짜변경선을 넘는 나라는 서쪽 끝이 동쪽 끝보다 크다
+  return west <= east ? x >= west - 0.01 && x <= east + 0.01 : x >= west - 0.01 || x <= east + 0.01;
+}
+
 /**
  * Finds which historical polity polygon contains [lng, lat].
  * If exact point misses slightly along a coastline/island, probes 8 nearby offsets (~0.35 deg)
@@ -188,7 +204,7 @@ export function findPolityAtPoint(
     const matches: PolityFeature[] = [];
     for (const f of fc.features) {
       try {
-        if (geoContains(f, [qLng, qLat])) {
+        if (mayContain(f, qLng, qLat) && geoContains(f, [qLng, qLat])) {
           matches.push(f);
         }
       } catch {

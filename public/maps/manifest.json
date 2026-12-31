@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-31T09:55:21.807Z",
+  "generatedAt": "2026-12-31T11:06:52.210Z",
   "snapshots": [
     {
       "year": -10000,
@@ -15,6 +15,11 @@
       "year": -3000,
       "file": "y_bc3000.topo.json",
       "features": 25
+    },
+    {
+      "year": -2333,
+      "file": "y_bc2333.topo.json",
+      "features": 26
     },
     {
       "year": -2000,
@@ -39,7 +44,7 @@
     {
       "year": -500,
       "file": "y_bc500.topo.json",
-      "features": 77
+      "features": 78
     },
     {
       "year": -400,
@@ -49,17 +54,17 @@
     {
       "year": -323,
       "file": "y_bc323.topo.json",
-      "features": 75
+      "features": 76
     },
     {
       "year": -300,
       "file": "y_bc300.topo.json",
-      "features": 82
+      "features": 83
     },
     {
       "year": -200,
       "file": "y_bc200.topo.json",
-      "features": 86
+      "features": 87
     },
     {
       "year": -100,
@@ -102,9 +107,14 @@
       "features": 88
     },
     {
-      "year": 700,
-      "file": "y_700.topo.json",
-      "features": 133
+      "year": 676,
+      "file": "y_676.topo.json",
+      "features": 87
+    },
+    {
+      "year": 698,
+      "file": "y_698.topo.json",
+      "features": 132
     },
     {
       "year": 800,
@@ -114,6 +124,11 @@
     {
       "year": 900,
       "file": "y_900.topo.json",
+      "features": 139
+    },
+    {
+      "year": 936,
+      "file": "y_936.topo.json",
       "features": 139
     },
     {
@@ -140,6 +155,11 @@
       "year": 1300,
       "file": "y_1300.topo.json",
       "features": 117
+    },
+    {
+      "year": 1368,
+      "file": "y_1368.topo.json",
+      "features": 123
     },
     {
       "year": 1400,
@@ -207,24 +227,29 @@
       "features": 165
     },
     {
+      "year": 1910,
+      "file": "y_1910.topo.json",
+      "features": 165
+    },
+    {
       "year": 1914,
       "file": "y_1914.topo.json",
-      "features": 145
+      "features": 146
     },
     {
       "year": 1920,
       "file": "y_1920.topo.json",
-      "features": 170
+      "features": 171
     },
     {
       "year": 1930,
       "file": "y_1930.topo.json",
-      "features": 176
+      "features": 177
     },
     {
       "year": 1938,
       "file": "y_1938.topo.json",
-      "features": 173
+      "features": 174
     },
     {
       "year": 1945,
@@ -237,8 +262,8 @@
       "features": 160
     },
     {
-      "year": 1994,
-      "file": "y_1994.topo.json",
+      "year": 1992,
+      "file": "y_1992.topo.json",
       "features": 196
     },
     {

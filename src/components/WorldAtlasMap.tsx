@@ -4,7 +4,7 @@ import { zoom as d3Zoom, zoomIdentity, type ZoomTransform } from 'd3-zoom';
 import { select } from 'd3-selection';
 import 'd3-transition';
 import { easeCubicInOut } from 'd3-ease';
-import type { FeatureCollection } from 'geojson';
+import type { FeatureCollection, Polygon } from 'geojson';
 import { Plus, Minus, RotateCcw, Compass } from 'lucide-react';
 import type { HistoricalEvent, HistoricalAction, PrologueStage } from '../types/history';
 import type { PolityFeature, PolityFeatureCollection } from '../services/mapLoader';
@@ -33,6 +33,7 @@ interface WorldAtlasMapProps {
   selectedPolityName: string | null;
   clickedCoord: { lng: number; lat: number } | null;
   cameraTarget: CameraTarget | null;
+  drawerOpen: boolean;
   onSelectEvent: (ev: HistoricalEvent) => void;
   onMapLocationClick: (lng: number, lat: number, polity: PolityFeature | null) => void;
   onProloguePointClick?: (point: { lat: number; lng: number; label: string; detail: string }) => void;
@@ -46,6 +47,19 @@ function hexToRgba(hex: string, alpha: number): string {
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+interface LandPiece {
+  path: Path2D;
+  bounds: [[number, number], [number, number]];
+}
+
+function splitPolygons(fc: FeatureCollection): Polygon[] {
+  return fc.features.flatMap(({ geometry: g }): Polygon[] => {
+    if (g?.type === 'Polygon') return [g];
+    if (g?.type === 'MultiPolygon') return g.coordinates.map((coordinates) => ({ type: 'Polygon', coordinates }));
+    return [];
+  });
 }
 
 const STARS = Array.from({ length: 110 }, (_, i) => {
@@ -72,13 +86,18 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
   selectedPolityName,
   clickedCoord,
   cameraTarget,
+  drawerOpen,
   onSelectEvent,
   onMapLocationClick,
   onProloguePointClick,
   onZoomChange,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  // 매 프레임 움직이는 것(별, 화살표)과 무거운 지도를 다른 캔버스에 나눠, 지도는 바뀔 때만 다시 그린다
+  const skyCanvasRef = useRef<HTMLCanvasElement>(null);
+  const mapCanvasRef = useRef<HTMLCanvasElement>(null);
+  const fxCanvasRef = useRef<HTMLCanvasElement>(null);
+  const politiesCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const interactionRef = useRef<SVGSVGElement>(null);
 
   const [size, setSize] = useState({ width: 1280, height: 760 });
@@ -163,10 +182,15 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
     };
   }, [size.width, size.height, onZoomChange]);
 
+  // 이미 이동한 목표를 기억한다. 없으면 창 크기를 바꿀 때마다 예전 사건 위치로 되돌아간다
+  const reachedTargetRef = useRef<CameraTarget | null>(null);
+
   useEffect(() => {
     if (!cameraTarget || !interactionRef.current || !zoomBehaviorRef.current) return;
+    if (reachedTargetRef.current === cameraTarget) return;
     const pt = projection([cameraTarget.lng, cameraTarget.lat]);
     if (!pt) return;
+    reachedTargetRef.current = cameraTarget;
 
     const k = Math.max(1, Math.min(18, cameraTarget.zoom));
     const tx = size.width * 0.44 - pt[0] * k;
@@ -197,44 +221,74 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
       .call(zoomBehaviorRef.current.transform, zoomIdentity);
   }, []);
 
-  // Precompute label anchors & metadata per snapshot
-  const polityRenderCache = useMemo(() => {
+  // 도형 크기 계산은 꼭짓점 수만큼 걸리므로 연도와 분리한다. 연도마다 다시 하면 재생이 5fps로 떨어진다
+  const polityGeometry = useMemo(() => {
     if (!polities) return [];
     const pathGen = geoPath(projection);
     return polities.features.map((f) => {
-      const rawName = f.properties?.n || '';
-      const resolved = resolvePolityDisplay(rawName, currentYear);
       const bounds = pathGen.bounds(f);
-      const area = pathGen.area(f);
-      const centroid = pathGen.centroid(f);
-      const boxW = Math.abs(bounds[1][0] - bounds[0][0]);
-      const boxH = Math.abs(bounds[1][1] - bounds[0][1]);
       return {
         feature: f,
-        rawName,
-        nameKo: resolved.nameKo,
-        color: resolved.color,
-        isMajor: !!resolved.info,
-        isRecognizedState: resolved.isRecognizedState,
+        rawName: f.properties?.n || '',
         isPriorityKorea: f.properties?.k === 1,
-        area,
-        centroid,
-        boxW,
-        boxH,
+        area: pathGen.area(f),
+        centroid: pathGen.centroid(f),
+        boxW: Math.abs(bounds[1][0] - bounds[0][0]),
+        boxH: Math.abs(bounds[1][1] - bounds[0][1]),
+        bounds,
+        // 화면에 들어올 때 한 번만 만들어 재사용한다. 확대·이동 때마다 꼭짓점을 다시 투영하면 화면이 멈춘다
+        shape: { path: null as Path2D | null },
       };
     });
-  }, [polities, projection, currentYear]);
+  }, [polities, projection]);
+
+  const polityNames = useMemo(
+    () => polityGeometry.map((g) => resolvePolityDisplay(g.rawName, currentYear)),
+    [polityGeometry, currentYear]
+  );
+  // 해가 바뀌어도 이름이 그대로면 지도를 다시 그리지 않는다
+  const polityNamesKey = polityNames.map((n) => `${n.nameKo}${n.info ? '+' : ''}`).join('|');
+
+  const polityRenderCache = useMemo(
+    () =>
+      polityGeometry.map((g, i) => ({
+        ...g,
+        nameKo: polityNames[i].nameKo,
+        color: polityNames[i].color,
+        isMajor: !!polityNames[i].info,
+        isRecognizedState: polityNames[i].isRecognizedState,
+      })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- polityNames는 해마다 새 배열이라 내용 key로 비교한다
+    [polityGeometry, polityNamesKey]
+  );
 
   // Select 1:10M ultra-sharp coastline when zoomed in (`k >= 2.8`), 50M for fast global sweeps
   const activeLand = transform.k >= 2.8 && highResLand ? highResLand : baseLand;
 
-  const drawCanvas = useCallback(
-    (phase: number) => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
+  // 육지를 덩어리별 경로로 보관해 두고, 화면 밖 덩어리는 그리지 않는다
+  // 50m·10m을 오갈 때마다 다시 만들지 않도록 투영이 같은 동안 둘 다 남겨 둔다
+  const landPieceCache = useMemo(() => {
+    void projection;
+    return new WeakMap<FeatureCollection, LandPiece[]>();
+  }, [projection]);
+  const landPieces = useMemo(() => {
+    if (!activeLand) return [];
+    const cached = landPieceCache.get(activeLand);
+    if (cached) return cached;
+    const pathGen = geoPath(projection);
+    const pieces = splitPolygons(activeLand).map((polygon): LandPiece => {
+      const path = new Path2D();
+      geoPath(projection, path as unknown as CanvasRenderingContext2D)(polygon);
+      return { path, bounds: pathGen.bounds(polygon) };
+    });
+    landPieceCache.set(activeLand, pieces);
+    return pieces;
+  }, [activeLand, projection, landPieceCache]);
 
+  const beginLayer = useCallback(
+    (canvas: HTMLCanvasElement | null): CanvasRenderingContext2D | null => {
+      const ctx = canvas?.getContext('2d');
+      if (!canvas || !ctx) return null;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const targetW = Math.floor(size.width * dpr);
       const targetH = Math.floor(size.height * dpr);
@@ -242,9 +296,17 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
         canvas.width = targetW;
         canvas.height = targetH;
       }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, size.width, size.height);
+      return ctx;
+    },
+    [size]
+  );
 
-      ctx.save();
-      ctx.scale(dpr, dpr);
+  const drawSky = useCallback(
+    (phase: number) => {
+      const ctx = beginLayer(skyCanvasRef.current);
+      if (!ctx) return;
 
       // 1. Deep space backdrop
       const bgGrad = ctx.createRadialGradient(
@@ -267,12 +329,33 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
         ctx.arc(s.x * size.width, s.y * size.height, s.r, 0, Math.PI * 2);
         ctx.fill();
       }
+    },
+    [beginLayer, size]
+  );
+
+  const drawMap = useCallback(
+    () => {
+      const ctx = beginLayer(mapCanvasRef.current);
+      if (!ctx) return;
 
       const t = transformRef.current;
+      ctx.save();
       ctx.translate(t.x, t.y);
       ctx.scale(t.k, t.k);
 
       const path = geoPath(projection, ctx);
+
+      const viewX0 = -t.x / t.k;
+      const viewY0 = -t.y / t.k;
+      const viewX1 = (size.width - t.x) / t.k;
+      const viewY1 = (size.height - t.y) / t.k;
+      const inView = (b: [[number, number], [number, number]]) =>
+        b[1][0] >= viewX0 && b[0][0] <= viewX1 && b[1][1] >= viewY0 && b[0][1] <= viewY1;
+
+      const landPath = new Path2D();
+      for (const piece of landPieces) {
+        if (inView(piece.bounds)) landPath.addPath(piece.path);
+      }
 
       // 2. Globe Ocean Sphere
       ctx.beginPath();
@@ -313,8 +396,6 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
 
       // 4. Base High-Res Landmasses
       if (activeLand) {
-        ctx.beginPath();
-        path(activeLand);
         if (mode === 'prologue' && prologueStage?.visualMode === 'creation_light') {
           ctx.fillStyle = 'rgba(38, 48, 72, 0.55)';
         } else if (mode === 'prologue' && prologueStage?.visualMode === 'flood') {
@@ -322,8 +403,193 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
         } else {
           ctx.fillStyle = '#111d33';
         }
-        ctx.fill();
+        ctx.fill(landPath);
       }
+
+      // 5B. Historical Polities clipped razor-sharply inside High-Res Landmass silhouette!
+      if (mode === 'history' && polityRenderCache.length > 0) {
+        const hoveredRaw = hoverPolity?.rawName || null;
+
+        // clip()을 걸고 나라를 하나씩 칠하면 나라 수만큼 해안선 계산이 반복되어 확대 때 몇 초씩 멈춘다.
+        // 따로 칠한 뒤 육지 모양으로 한 번만 오려낸다
+        politiesCanvasRef.current ??= document.createElement('canvas');
+        const layer = beginLayer(politiesCanvasRef.current);
+        if (!layer) return;
+        layer.translate(t.x, t.y);
+        layer.scale(t.k, t.k);
+
+        for (const item of polityRenderCache) {
+          const isHovered = hoveredRaw !== null && item.rawName === hoveredRaw;
+          const isSelected = selectedPolityName !== null && item.rawName === selectedPolityName;
+
+          if (!inView(item.bounds)) continue;
+          if (!item.shape.path) {
+            item.shape.path = new Path2D();
+            geoPath(projection, item.shape.path as unknown as CanvasRenderingContext2D)(item.feature);
+          }
+          const shape = item.shape.path;
+
+          if (!item.isRecognizedState) {
+            // Keep minor tribal / prehistoric polygons subtle & clean (no messy colorful patchwork!)
+            const tribalAlpha = isSelected ? 0.34 : isHovered ? 0.24 : 0.08;
+            layer.fillStyle = hexToRgba('#475569', tribalAlpha);
+            layer.fill(shape);
+            if (isHovered || isSelected) {
+              layer.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+              layer.lineWidth = 1 / t.k;
+              layer.stroke(shape);
+            }
+            continue;
+          }
+
+          const fillAlpha = isSelected
+            ? 0.66
+            : isHovered
+            ? 0.56
+            : item.isPriorityKorea
+            ? 0.52
+            : item.isMajor
+            ? 0.38
+            : 0.28;
+          layer.fillStyle = hexToRgba(item.color, fillAlpha);
+          layer.fill(shape);
+
+          layer.strokeStyle = isSelected
+            ? '#ffffff'
+            : isHovered
+            ? '#e0f2fe'
+            : hexToRgba(item.color, item.isMajor || item.isPriorityKorea ? 0.85 : 0.55);
+          layer.lineWidth = (isSelected ? 2.2 : isHovered ? 1.6 : 0.95) / t.k;
+          layer.stroke(shape);
+        }
+        if (activeLand) {
+          layer.globalCompositeOperation = 'destination-in';
+          layer.fillStyle = '#000';
+          layer.fill(landPath);
+          layer.globalCompositeOperation = 'source-over';
+        }
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(politiesCanvasRef.current, 0, 0);
+        ctx.restore();
+      }
+
+      // 6. Crisp Luminous Coastline Outline ON TOP of clipped territories!
+      if (activeLand) {
+        ctx.strokeStyle =
+          t.k >= 3 ? 'rgba(125, 211, 252, 0.42)' : 'rgba(56, 189, 248, 0.26)';
+        ctx.lineWidth = (t.k >= 3 ? 0.95 : 0.72) / t.k;
+        ctx.stroke(landPath);
+      }
+
+      // 7. Smart Polity Labels (ONLY recognized historical states — zero cryptic English micro-tribes!)
+      if (mode === 'history' && polityRenderCache.length > 0) {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const placedBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
+
+        const labelCandidates = polityRenderCache
+          .filter((item) => item.isRecognizedState)
+          .sort((a, b) => {
+            const scoreA = a.area * (a.isPriorityKorea ? 5 : a.isMajor ? 2.6 : 1);
+            const scoreB = b.area * (b.isPriorityKorea ? 5 : b.isMajor ? 2.6 : 1);
+            return scoreB - scoreA;
+          });
+
+        for (const item of labelCandidates) {
+          const screenW = item.boxW * t.k;
+          const screenH = item.boxH * t.k;
+          const minDim = item.isPriorityKorea ? 12 : item.isMajor ? (t.k >= 5 ? 10 : 24) : 40;
+          const minH = item.isMajor || item.isPriorityKorea ? (t.k >= 5 ? 8 : 14) : 14;
+          if (screenW < minDim || screenH < minH) continue;
+          if (!Number.isFinite(item.centroid[0]) || !Number.isFinite(item.centroid[1])) continue;
+
+          const fontSize = Math.max(8.5, Math.min(13.5, 9.5 + Math.log2(t.k + 1) * 1.1)) / t.k;
+          const label = item.nameKo.length > 14 ? item.nameKo.slice(0, 13) + '…' : item.nameKo;
+          const estHalfW = (label.length * fontSize * 0.55) / 2 + 4 / t.k;
+          const estHalfH = fontSize * 0.7;
+
+          const cx = item.centroid[0];
+          const cy = item.centroid[1];
+
+          let overlaps = false;
+          for (const b of placedBoxes) {
+            if (cx - estHalfW < b.x1 && cx + estHalfW > b.x0 && cy - estHalfH < b.y1 && cy + estHalfH > b.y0) {
+              overlaps = true;
+              break;
+            }
+          }
+          if (overlaps) continue;
+          placedBoxes.push({ x0: cx - estHalfW, y0: cy - estHalfH, x1: cx + estHalfW, y1: cy + estHalfH });
+
+          ctx.font = `700 ${fontSize}px "Noto Sans KR", sans-serif`;
+          ctx.lineWidth = 2.8 / t.k;
+          ctx.strokeStyle = 'rgba(4, 8, 18, 0.9)';
+          ctx.strokeText(label, cx, cy);
+          ctx.fillStyle = item.isPriorityKorea
+            ? '#fef08a'
+            : item.isMajor
+            ? 'rgba(241, 245, 249, 0.96)'
+            : 'rgba(203, 213, 225, 0.84)';
+          ctx.fillText(label, cx, cy);
+        }
+      }
+
+      // 8. Zoom-In Progressive Historical Cities Layer!
+      if (mode === 'history' && t.k >= 2.1) {
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        for (const city of WORLD_CITIES) {
+          if (t.k < city.minZoom) continue;
+          const p = projection([city.lng, city.lat]);
+          if (!p) continue;
+
+          // Glowing diamond dot
+          const r = (city.isKorea ? 2.6 : 2.1) / t.k;
+          ctx.fillStyle = city.isKorea ? '#fbbf24' : '#7dd3fc';
+          ctx.beginPath();
+          ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#050811';
+          ctx.lineWidth = 0.9 / t.k;
+          ctx.stroke();
+
+          const cFont = (city.isKorea ? 9.5 : 8.5) / t.k;
+          ctx.font = `500 ${cFont}px "Noto Sans KR", sans-serif`;
+          ctx.lineWidth = 2.2 / t.k;
+          ctx.strokeStyle = 'rgba(4, 8, 18, 0.92)';
+          ctx.strokeText(city.nameKo, p[0] + 4.5 / t.k, p[1]);
+          ctx.fillStyle = city.isKorea ? 'rgba(254, 240, 138, 0.92)' : 'rgba(186, 230, 253, 0.82)';
+          ctx.fillText(city.nameKo, p[0] + 4.5 / t.k, p[1]);
+        }
+      }
+
+      ctx.restore();
+    },
+    [
+      beginLayer,
+      size,
+      projection,
+      graticule,
+      activeLand,
+      landPieces,
+      mode,
+      prologueStage,
+      polityRenderCache,
+      hoverPolity?.rawName,
+      selectedPolityName,
+    ]
+  );
+
+  const drawFx = useCallback(
+    (phase: number) => {
+      const ctx = beginLayer(fxCanvasRef.current);
+      if (!ctx) return;
+
+      const t = transformRef.current;
+      ctx.save();
+      ctx.translate(t.x, t.y);
+      ctx.scale(t.k, t.k);
 
       // 5A. Creation Prologue Cinematic Visuals
       if (mode === 'prologue' && prologueStage) {
@@ -437,152 +703,6 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
         }
       }
 
-      // 5B. Historical Polities clipped razor-sharply inside High-Res Landmass silhouette!
-      if (mode === 'history' && polityRenderCache.length > 0) {
-        const hoveredRaw = hoverPolity?.rawName || null;
-
-        ctx.save();
-        if (activeLand) {
-          ctx.beginPath();
-          path(activeLand);
-          ctx.clip();
-        }
-
-        for (const item of polityRenderCache) {
-          const isHovered = hoveredRaw !== null && item.rawName === hoveredRaw;
-          const isSelected = selectedPolityName !== null && item.rawName === selectedPolityName;
-
-          ctx.beginPath();
-          path(item.feature);
-
-          if (!item.isRecognizedState) {
-            // Keep minor tribal / prehistoric polygons subtle & clean (no messy colorful patchwork!)
-            const tribalAlpha = isSelected ? 0.34 : isHovered ? 0.24 : 0.08;
-            ctx.fillStyle = hexToRgba('#475569', tribalAlpha);
-            ctx.fill();
-            if (isHovered || isSelected) {
-              ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
-              ctx.lineWidth = 1 / t.k;
-              ctx.stroke();
-            }
-            continue;
-          }
-
-          const fillAlpha = isSelected
-            ? 0.66
-            : isHovered
-            ? 0.56
-            : item.isPriorityKorea
-            ? 0.52
-            : item.isMajor
-            ? 0.38
-            : 0.28;
-          ctx.fillStyle = hexToRgba(item.color, fillAlpha);
-          ctx.fill();
-
-          ctx.strokeStyle = isSelected
-            ? '#ffffff'
-            : isHovered
-            ? '#e0f2fe'
-            : hexToRgba(item.color, item.isMajor || item.isPriorityKorea ? 0.85 : 0.55);
-          ctx.lineWidth = (isSelected ? 2.2 : isHovered ? 1.6 : 0.95) / t.k;
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
-      // 6. Crisp Luminous Coastline Outline ON TOP of clipped territories!
-      if (activeLand) {
-        ctx.beginPath();
-        path(activeLand);
-        ctx.strokeStyle =
-          t.k >= 3 ? 'rgba(125, 211, 252, 0.42)' : 'rgba(56, 189, 248, 0.26)';
-        ctx.lineWidth = (t.k >= 3 ? 0.95 : 0.72) / t.k;
-        ctx.stroke();
-      }
-
-      // 7. Smart Polity Labels (ONLY recognized historical states — zero cryptic English micro-tribes!)
-      if (mode === 'history' && polityRenderCache.length > 0) {
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const placedBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
-
-        const labelCandidates = polityRenderCache
-          .filter((item) => item.isRecognizedState)
-          .sort((a, b) => {
-            const scoreA = a.area * (a.isPriorityKorea ? 5 : a.isMajor ? 2.6 : 1);
-            const scoreB = b.area * (b.isPriorityKorea ? 5 : b.isMajor ? 2.6 : 1);
-            return scoreB - scoreA;
-          });
-
-        for (const item of labelCandidates) {
-          const screenW = item.boxW * t.k;
-          const screenH = item.boxH * t.k;
-          const minDim = item.isPriorityKorea ? 12 : item.isMajor ? (t.k >= 5 ? 10 : 24) : 40;
-          const minH = item.isMajor || item.isPriorityKorea ? (t.k >= 5 ? 8 : 14) : 14;
-          if (screenW < minDim || screenH < minH) continue;
-          if (!Number.isFinite(item.centroid[0]) || !Number.isFinite(item.centroid[1])) continue;
-
-          const fontSize = Math.max(8.5, Math.min(13.5, 9.5 + Math.log2(t.k + 1) * 1.1)) / t.k;
-          const label = item.nameKo.length > 14 ? item.nameKo.slice(0, 13) + '…' : item.nameKo;
-          const estHalfW = (label.length * fontSize * 0.55) / 2 + 4 / t.k;
-          const estHalfH = fontSize * 0.7;
-
-          const cx = item.centroid[0];
-          const cy = item.centroid[1];
-
-          let overlaps = false;
-          for (const b of placedBoxes) {
-            if (cx - estHalfW < b.x1 && cx + estHalfW > b.x0 && cy - estHalfH < b.y1 && cy + estHalfH > b.y0) {
-              overlaps = true;
-              break;
-            }
-          }
-          if (overlaps) continue;
-          placedBoxes.push({ x0: cx - estHalfW, y0: cy - estHalfH, x1: cx + estHalfW, y1: cy + estHalfH });
-
-          ctx.font = `700 ${fontSize}px "Noto Sans KR", sans-serif`;
-          ctx.lineWidth = 2.8 / t.k;
-          ctx.strokeStyle = 'rgba(4, 8, 18, 0.9)';
-          ctx.strokeText(label, cx, cy);
-          ctx.fillStyle = item.isPriorityKorea
-            ? '#fef08a'
-            : item.isMajor
-            ? 'rgba(241, 245, 249, 0.96)'
-            : 'rgba(203, 213, 225, 0.84)';
-          ctx.fillText(label, cx, cy);
-        }
-      }
-
-      // 8. Zoom-In Progressive Historical Cities Layer!
-      if (mode === 'history' && t.k >= 2.1) {
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        for (const city of WORLD_CITIES) {
-          if (t.k < city.minZoom) continue;
-          const p = projection([city.lng, city.lat]);
-          if (!p) continue;
-
-          // Glowing diamond dot
-          const r = (city.isKorea ? 2.6 : 2.1) / t.k;
-          ctx.fillStyle = city.isKorea ? '#fbbf24' : '#7dd3fc';
-          ctx.beginPath();
-          ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = '#050811';
-          ctx.lineWidth = 0.9 / t.k;
-          ctx.stroke();
-
-          const cFont = (city.isKorea ? 9.5 : 8.5) / t.k;
-          ctx.font = `500 ${cFont}px "Noto Sans KR", sans-serif`;
-          ctx.lineWidth = 2.2 / t.k;
-          ctx.strokeStyle = 'rgba(4, 8, 18, 0.92)';
-          ctx.strokeText(city.nameKo, p[0] + 4.5 / t.k, p[1]);
-          ctx.fillStyle = city.isKorea ? 'rgba(254, 240, 138, 0.92)' : 'rgba(186, 230, 253, 0.82)';
-          ctx.fillText(city.nameKo, p[0] + 4.5 / t.k, p[1]);
-        }
-      }
-
       // 9. LIVE ANIMATED HISTORICAL ACTIONS (Invasion Arrows, Counterattacks, Revolutions, Collapses, Voyages!)
       if (mode === 'history' && activeActions.length > 0) {
         for (const act of activeActions) {
@@ -674,41 +794,41 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
 
       ctx.restore();
     },
-    [
-      size,
-      projection,
-      graticule,
-      activeLand,
-      mode,
-      prologueStage,
-      polityRenderCache,
-      hoverPolity,
-      selectedPolityName,
-      activeActions,
-    ]
+    [beginLayer, size, projection, mode, prologueStage, activeActions]
   );
 
   // Continuous smooth 60fps animation whenever prologue OR active animated wars/revolutions exist
   const needsAnimation = mode === 'prologue' || activeActions.length > 0;
 
   useEffect(() => {
-    drawCanvas(animPhaseRef.current);
-  }, [drawCanvas, transform]);
+    drawSky(animPhaseRef.current);
+  }, [drawSky]);
+
+  useEffect(() => {
+    drawMap();
+  }, [drawMap, transform]);
+
+  useEffect(() => {
+    drawFx(animPhaseRef.current);
+  }, [drawFx, transform]);
 
   useEffect(() => {
     if (!needsAnimation) return;
     let rafId = 0;
     let last = performance.now();
     const loop = (now: number) => {
-      const dt = Math.min(0.1, (now - last) / 1000);
+      // rAF 시각은 프레임 시작 시각이라 위의 performance.now()보다 이를 수 있다.
+      // 음수가 되면 arc() 반지름이 음수가 되어 앱 전체가 꺼진다
+      const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
       last = now;
       animPhaseRef.current += dt;
-      drawCanvas(animPhaseRef.current);
+      drawSky(animPhaseRef.current);
+      drawFx(animPhaseRef.current);
       rafId = requestAnimationFrame(loop);
     };
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
-  }, [needsAnimation, drawCanvas]);
+  }, [needsAnimation, drawSky, drawFx]);
 
   const screenToGeo = useCallback(
     (clientX: number, clientY: number): { lng: number; lat: number; sx: number; sy: number } | null => {
@@ -785,7 +905,7 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
 
         // Show compact live event title chips right on the map so zoomed-out view visually shows world history erupting!
         let showChip = false;
-        if (ev.importance >= 2 && x > 40 && x < size.width - 420 && y > 90 && y < size.height - 170) {
+        if (ev.importance >= 2 && x > 40 && x < size.width - (drawerOpen ? 420 : 170) && y > 90 && y < size.height - 170) {
           const shortTitle = ev.title.split('—')[0].trim().slice(0, 18);
           const w = shortTitle.length * 9 + 24;
           const h = 22;
@@ -807,7 +927,7 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
       .filter(
         (x): x is { ev: HistoricalEvent; x: number; y: number; showChip: boolean } => x !== null
       );
-  }, [mode, activeEvents, projection, transform, size.width, size.height]);
+  }, [mode, activeEvents, projection, transform, size.width, size.height, drawerOpen]);
 
   // Project action battle/revolution floating badges with simple vertical de-overlap
   const projectedActionLabels = useMemo(() => {
@@ -869,7 +989,9 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
 
   return (
     <div ref={containerRef} className="relative w-full h-full overflow-hidden select-none bg-[#050811]">
-      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full block pointer-events-none" />
+      <canvas ref={skyCanvasRef} className="absolute inset-0 w-full h-full block pointer-events-none" />
+      <canvas ref={mapCanvasRef} className="absolute inset-0 w-full h-full block pointer-events-none" />
+      <canvas ref={fxCanvasRef} className="absolute inset-0 w-full h-full block pointer-events-none" />
 
       <svg
         ref={interactionRef}
@@ -1029,7 +1151,7 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
 
         {/* Active Animated War / Revolution / Campaign Action Pills */}
         {projectedActionLabels.map(({ act, x, y }) => {
-          if (x < 30 || x > size.width - 390 || y < 80 || y > size.height - 160) return null;
+          if (x < 30 || x > size.width - (drawerOpen ? 390 : 30) || y < 80 || y > size.height - 160) return null;
           const labelW = Math.min(250, act.label.length * 8.6 + 20);
           return (
             <g
@@ -1120,7 +1242,7 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
       ) : null}
 
       {/* Bottom-Left Zoom Controls & High-Res Detail Badge */}
-      <div className="absolute left-4 bottom-[154px] md:bottom-[142px] z-20 flex flex-col gap-2">
+      <div className="absolute left-4 bottom-[230px] md:bottom-[178px] 2xl:bottom-[142px] z-20 flex flex-col gap-2">
         <div className="atlas-glass rounded-xl p-1 flex flex-col gap-1">
           <button
             onClick={() => handleZoomBy(1.55)}
