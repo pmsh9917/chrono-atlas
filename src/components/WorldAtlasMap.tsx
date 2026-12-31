@@ -582,14 +582,16 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
   );
 
   const drawFx = useCallback(
-    (phase: number) => {
+    (rawPhase: number) => {
       const ctx = beginLayer(fxCanvasRef.current);
       if (!ctx) return;
 
+      const phase = Number.isFinite(rawPhase) ? Math.max(0, rawPhase) : 0;
       const t = transformRef.current;
+      const safeK = Math.max(0.1, t.k);
       ctx.save();
       ctx.translate(t.x, t.y);
-      ctx.scale(t.k, t.k);
+      ctx.scale(safeK, safeK);
 
       // 5A. Creation Prologue Cinematic Visuals
       if (mode === 'prologue' && prologueStage) {
@@ -781,9 +783,9 @@ export const WorldAtlasMap: React.FC<WorldAtlasMapProps> = ({
               ctx.fill();
 
               // Impact clash ring at destination
-              const clash = (phase * 0.9) % 1;
+              const clash = Math.max(0, (phase * 0.9) % 1);
               ctx.beginPath();
-              ctx.arc(lastPt[0], lastPt[1], (4 + clash * 18) / t.k, 0, Math.PI * 2);
+              ctx.arc(lastPt[0], lastPt[1], Math.max(0.5, (4 + clash * 18) / safeK), 0, Math.PI * 2);
               ctx.strokeStyle = hexToRgba(act.color, (1 - clash) * 0.85);
               ctx.lineWidth = 1.8 / t.k;
               ctx.stroke();

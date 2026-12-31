@@ -117,6 +117,16 @@ export const TopHud: React.FC<TopHudProps> = ({
                 setQuery(e.target.value);
                 setSearchOpen(true);
               }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && searchResults.length > 0) {
+                  e.preventDefault();
+                  onSelectSearchEvent(searchResults[0]);
+                  setSearchOpen(false);
+                  setQuery('');
+                } else if (e.key === 'Escape') {
+                  setSearchOpen(false);
+                }
+              }}
               placeholder="사건·국가·인물·연도 검색 (예: 이순신, 1919, 로마)"
               className="w-full bg-transparent text-xs text-slate-100 placeholder-slate-400 focus:outline-none"
             />
