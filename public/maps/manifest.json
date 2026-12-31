@@ -1,0 +1,255 @@
+{
+  "generatedAt": "2026-12-31T09:33:26.609Z",
+  "snapshots": [
+    {
+      "year": -10000,
+      "file": "y_bc10000.topo.json",
+      "features": 16
+    },
+    {
+      "year": -5000,
+      "file": "y_bc5000.topo.json",
+      "features": 29
+    },
+    {
+      "year": -3000,
+      "file": "y_bc3000.topo.json",
+      "features": 25
+    },
+    {
+      "year": -2000,
+      "file": "y_bc2000.topo.json",
+      "features": 46
+    },
+    {
+      "year": -1500,
+      "file": "y_bc1500.topo.json",
+      "features": 69
+    },
+    {
+      "year": -1000,
+      "file": "y_bc1000.topo.json",
+      "features": 70
+    },
+    {
+      "year": -700,
+      "file": "y_bc700.topo.json",
+      "features": 80
+    },
+    {
+      "year": -500,
+      "file": "y_bc500.topo.json",
+      "features": 77
+    },
+    {
+      "year": -400,
+      "file": "y_bc400.topo.json",
+      "features": 81
+    },
+    {
+      "year": -323,
+      "file": "y_bc323.topo.json",
+      "features": 75
+    },
+    {
+      "year": -300,
+      "file": "y_bc300.topo.json",
+      "features": 82
+    },
+    {
+      "year": -200,
+      "file": "y_bc200.topo.json",
+      "features": 86
+    },
+    {
+      "year": -100,
+      "file": "y_bc100.topo.json",
+      "features": 85
+    },
+    {
+      "year": -1,
+      "file": "y_bc1.topo.json",
+      "features": 80
+    },
+    {
+      "year": 100,
+      "file": "y_100.topo.json",
+      "features": 86
+    },
+    {
+      "year": 200,
+      "file": "y_200.topo.json",
+      "features": 70
+    },
+    {
+      "year": 300,
+      "file": "y_300.topo.json",
+      "features": 71
+    },
+    {
+      "year": 400,
+      "file": "y_400.topo.json",
+      "features": 80
+    },
+    {
+      "year": 500,
+      "file": "y_500.topo.json",
+      "features": 98
+    },
+    {
+      "year": 600,
+      "file": "y_600.topo.json",
+      "features": 88
+    },
+    {
+      "year": 700,
+      "file": "y_700.topo.json",
+      "features": 133
+    },
+    {
+      "year": 800,
+      "file": "y_800.topo.json",
+      "features": 123
+    },
+    {
+      "year": 900,
+      "file": "y_900.topo.json",
+      "features": 139
+    },
+    {
+      "year": 1000,
+      "file": "y_1000.topo.json",
+      "features": 132
+    },
+    {
+      "year": 1100,
+      "file": "y_1100.topo.json",
+      "features": 150
+    },
+    {
+      "year": 1200,
+      "file": "y_1200.topo.json",
+      "features": 136
+    },
+    {
+      "year": 1279,
+      "file": "y_1279.topo.json",
+      "features": 117
+    },
+    {
+      "year": 1300,
+      "file": "y_1300.topo.json",
+      "features": 116
+    },
+    {
+      "year": 1400,
+      "file": "y_1400.topo.json",
+      "features": 122
+    },
+    {
+      "year": 1492,
+      "file": "y_1492.topo.json",
+      "features": 1317
+    },
+    {
+      "year": 1500,
+      "file": "y_1500.topo.json",
+      "features": 141
+    },
+    {
+      "year": 1530,
+      "file": "y_1530.topo.json",
+      "features": 277
+    },
+    {
+      "year": 1600,
+      "file": "y_1600.topo.json",
+      "features": 644
+    },
+    {
+      "year": 1650,
+      "file": "y_1650.topo.json",
+      "features": 612
+    },
+    {
+      "year": 1700,
+      "file": "y_1700.topo.json",
+      "features": 610
+    },
+    {
+      "year": 1715,
+      "file": "y_1715.topo.json",
+      "features": 627
+    },
+    {
+      "year": 1783,
+      "file": "y_1783.topo.json",
+      "features": 616
+    },
+    {
+      "year": 1800,
+      "file": "y_1800.topo.json",
+      "features": 614
+    },
+    {
+      "year": 1815,
+      "file": "y_1815.topo.json",
+      "features": 338
+    },
+    {
+      "year": 1880,
+      "file": "y_1880.topo.json",
+      "features": 176
+    },
+    {
+      "year": 1900,
+      "file": "y_1900.topo.json",
+      "features": 165
+    },
+    {
+      "year": 1914,
+      "file": "y_1914.topo.json",
+      "features": 145
+    },
+    {
+      "year": 1920,
+      "file": "y_1920.topo.json",
+      "features": 170
+    },
+    {
+      "year": 1930,
+      "file": "y_1930.topo.json",
+      "features": 176
+    },
+    {
+      "year": 1938,
+      "file": "y_1938.topo.json",
+      "features": 173
+    },
+    {
+      "year": 1945,
+      "file": "y_1945.topo.json",
+      "features": 186
+    },
+    {
+      "year": 1960,
+      "file": "y_1960.topo.json",
+      "features": 160
+    },
+    {
+      "year": 1994,
+      "file": "y_1994.topo.json",
+      "features": 196
+    },
+    {
+      "year": 2000,
+      "file": "y_2000.topo.json",
+      "features": 197
+    },
+    {
+      "year": 2010,
+      "file": "y_2010.topo.json",
+      "features": 197
+    }
+  ]
+}
