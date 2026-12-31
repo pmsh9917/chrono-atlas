@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-31T09:33:26.609Z",
+  "generatedAt": "2026-12-31T09:55:21.807Z",
   "snapshots": [
     {
       "year": -10000,
@@ -134,17 +134,17 @@
     {
       "year": 1279,
       "file": "y_1279.topo.json",
-      "features": 117
+      "features": 118
     },
     {
       "year": 1300,
       "file": "y_1300.topo.json",
-      "features": 116
+      "features": 117
     },
     {
       "year": 1400,
       "file": "y_1400.topo.json",
-      "features": 122
+      "features": 123
     },
     {
       "year": 1492,

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Sparkles,
@@ -74,6 +74,14 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
   const [aiError, setAiError] = useState<string | null>(null);
   const [followUp, setFollowUp] = useState('');
   const [copiedNotice, setCopiedNotice] = useState(false);
+  const activeTimelineItemRef = useRef<HTMLButtonElement | null>(null);
+
+  // Auto-scroll the location's historical timeline to follow currentYear as user scrubs time!
+  useEffect(() => {
+    if (drawerMode === 'location' && locationTab === 'timeline' && activeTimelineItemRef.current) {
+      activeTimelineItemRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [currentYear, drawerMode, locationTab]);
 
   // Reset AI thread whenever selected subject changes
   const subjectKey =
@@ -359,10 +367,10 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
             </div>
 
             <div className="flex gap-2 mt-4">
-              {prologueStage.order < 7 ? (
+              {prologueStage.order < 4 ? (
                 <button
                   onClick={onNextPrologue}
-                  className="flex-1 py-2.5 rounded-xl bg-purple-500/25 hover:bg-purple-500/35 border border-purple-400/40 text-purple-100 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition"
+                  className="flex-1 py-2.5 rounded-xl bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/40 text-amber-100 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition"
                 >
                   다음 시대로 넘어가기
                   <ChevronRight className="w-4 h-4" />
@@ -372,7 +380,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
                   onClick={onEnterHistory}
                   className="flex-1 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1 cursor-pointer transition"
                 >
-                  인류 문명·국가 지도 시작하기 (BC 3000)
+                  고조선·고대 문명 국경선 지도 시작하기 (BC 2333)
                   <ChevronRight className="w-4 h-4" />
                 </button>
               )}
@@ -557,35 +565,50 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
                   </p>
                 )}
 
-                {clickedLocation.nearbyEventsAtTime.length > 0 && (
-                  <div className="pt-2">
-                    <div className="text-[11px] font-semibold text-cyan-300 mb-2">
-                      이 시기 주변 주요 사건
-                    </div>
+                {/* Prominent Time-Synced Events at This Location for Current Year */}
+                <div className="pt-2">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-cyan-300 mb-2">
+                    <span>{formatYear(currentYear)} 전후 이 지역 핵심 사건</span>
+                    <span className="text-[10px] text-slate-400 font-normal">시간 이동 시 자동 연동</span>
+                  </div>
+                  {clickedLocation.nearbyEventsAtTime.length > 0 ? (
                     <div className="space-y-1.5">
                       {clickedLocation.nearbyEventsAtTime.map((ev) => (
                         <button
                           key={ev.id}
                           onClick={() => onSelectEvent(ev, false)}
-                          className="w-full text-left p-2.5 rounded-xl bg-slate-900/75 hover:bg-cyan-500/15 border border-slate-800 hover:border-cyan-500/35 transition cursor-pointer"
+                          className="w-full text-left p-2.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 transition cursor-pointer"
                         >
-                          <div className="text-[10px] font-mono-num text-cyan-300">
-                            {formatYear(ev.year, ev.month)} · {ev.locationName}
+                          <div className="flex items-center justify-between text-[10px] font-mono-num text-cyan-300">
+                            <span>{formatYear(ev.year, ev.month)}</span>
+                            <span>{ev.locationName}</span>
                           </div>
-                          <div className="text-xs font-bold text-slate-100 mt-0.5">{ev.title}</div>
+                          <div className="text-xs font-bold text-white mt-0.5">{ev.title}</div>
+                          <div className="text-[11px] text-slate-300 mt-1 line-clamp-2">{ev.summary}</div>
                         </button>
                       ))}
                     </div>
-                  </div>
-                )}
+                  ) : (
+                    <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 text-[11px] text-slate-400">
+                      {formatYear(currentYear)} 직근 사건이 적습니다.{' '}
+                      <button
+                        onClick={() => setLocationTab('timeline')}
+                        className="text-amber-300 underline cursor-pointer"
+                      >
+                        이 땅의 전체 역사 흐름 ({clickedLocation.locationTimeline.length}건)
+                      </button>
+                      에서 전 시대를 탐색하거나 아래 Gemini로 바로 물어보세요.
+                    </div>
+                  )}
+                </div>
 
                 {renderDeepDiveBar()}
               </div>
             ) : (
-              /* Chronological Flow of Events at This Location Across All History */
+              /* Chronological Flow of Events at This Location — Auto-Synced to Current Year! */
               <div>
                 <p className="text-[11px] text-slate-400 mb-3">
-                  클릭하신 지점 주변에서 고대부터 현대까지 일어난 역사적 사건의 흐름입니다. 사건을 누르면 그 시대로 즉시 이동합니다.
+                  타임라인을 앞뒤로 움직이면 <strong className="text-cyan-300">{formatYear(currentYear)}</strong>에 가장 가까운 사건으로 자동 추적됩니다.
                 </p>
 
                 {clickedLocation.locationTimeline.length === 0 ? (
@@ -594,39 +617,61 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
                   </div>
                 ) : (
                   <div className="relative pl-4 border-l border-slate-700/80 space-y-2.5">
-                    {clickedLocation.locationTimeline.map((ev) => {
-                      const isNearCurrent = Math.abs(ev.year - currentYear) <= 30;
-                      const cat = CATEGORY_META[ev.category];
-                      return (
-                        <button
-                          key={ev.id}
-                          onClick={() => onSelectEvent(ev, true)}
-                          className={`relative w-full text-left p-2.5 rounded-xl border transition cursor-pointer ${
-                            isNearCurrent
-                              ? 'bg-cyan-500/15 border-cyan-400/50'
-                              : 'bg-slate-900/70 border-slate-800 hover:border-slate-600 hover:bg-slate-800/80'
-                          }`}
-                        >
-                          <span
-                            className="absolute -left-[21px] top-3.5 w-2.5 h-2.5 rounded-full border-2 border-slate-950"
-                            style={{ backgroundColor: cat.color }}
-                          />
-                          <div className="flex items-center justify-between gap-2 text-[10px]">
-                            <span className="font-mono-num font-bold text-cyan-300">
-                              {formatYear(ev.year, ev.month)}
-                            </span>
-                            <span style={{ color: cat.color }}>{cat.label}</span>
-                          </div>
-                          <div className="text-xs font-bold text-slate-100 mt-0.5 leading-snug">
-                            {ev.region === 'korea' ? '🇰🇷 ' : ''}
-                            {ev.title}
-                          </div>
-                          <div className="text-[11px] text-slate-400 mt-1 line-clamp-2">
-                            {ev.summary}
-                          </div>
-                        </button>
-                      );
-                    })}
+                    {(() => {
+                      // Find single closest event index to currentYear for auto-scroll & highlight
+                      let closestIdx = 0;
+                      let bestDiff = Infinity;
+                      clickedLocation.locationTimeline.forEach((ev, idx) => {
+                        const d = Math.abs(ev.year - currentYear);
+                        if (d < bestDiff) {
+                          bestDiff = d;
+                          closestIdx = idx;
+                        }
+                      });
+
+                      return clickedLocation.locationTimeline.map((ev, idx) => {
+                        const isClosest = idx === closestIdx;
+                        const isNearCurrent = Math.abs(ev.year - currentYear) <= (currentYear < 1500 ? 60 : 15);
+                        const cat = CATEGORY_META[ev.category];
+                        return (
+                          <button
+                            key={ev.id}
+                            ref={isClosest ? activeTimelineItemRef : null}
+                            onClick={() => onSelectEvent(ev, true)}
+                            className={`relative w-full text-left p-2.5 rounded-xl border transition cursor-pointer ${
+                              isClosest
+                                ? 'bg-cyan-500/20 border-cyan-400 shadow-lg shadow-cyan-500/10'
+                                : isNearCurrent
+                                ? 'bg-cyan-500/10 border-cyan-500/35'
+                                : 'bg-slate-900/70 border-slate-800 hover:border-slate-600 hover:bg-slate-800/80'
+                            }`}
+                          >
+                            <span
+                              className="absolute -left-[21px] top-3.5 w-2.5 h-2.5 rounded-full border-2 border-slate-950"
+                              style={{ backgroundColor: isClosest ? '#38bdf8' : cat.color }}
+                            />
+                            <div className="flex items-center justify-between gap-2 text-[10px]">
+                              <span className="font-mono-num font-bold text-cyan-300 flex items-center gap-1.5">
+                                {formatYear(ev.year, ev.month)}
+                                {isClosest && (
+                                  <span className="px-1.5 py-0.2 rounded bg-cyan-400 text-slate-950 text-[9px] font-extrabold">
+                                    현재 시점
+                                  </span>
+                                )}
+                              </span>
+                              <span style={{ color: cat.color }}>{cat.label}</span>
+                            </div>
+                            <div className="text-xs font-bold text-slate-100 mt-0.5 leading-snug">
+                              {ev.region === 'korea' ? '🇰🇷 ' : ''}
+                              {ev.title}
+                            </div>
+                            <div className="text-[11px] text-slate-400 mt-1 line-clamp-2">
+                              {ev.summary}
+                            </div>
+                          </button>
+                        );
+                      });
+                    })()}
                   </div>
                 )}
               </div>

@@ -10,7 +10,7 @@ export type RegionId =
   | 'global';
 
 export type EventCategory =
-  | 'cosmic'
+  | 'creation'
   | 'empire'
   | 'war'
   | 'politics'
@@ -20,7 +20,7 @@ export type EventCategory =
 
 export interface HistoricalEvent {
   id: string;
-  /** Astronomical/Historical year: negative = BC (e.g. -2333 = BC 2333), positive = AD */
+  /** Negative = BC (e.g. -2333 = BC 2333), positive = AD */
   year: number;
   /** Optional month 1..12 */
   month?: number;
@@ -45,7 +45,6 @@ export interface HistoricalEvent {
 
 export interface PrologueStage {
   id: string;
-  /** Virtual timeline index from -8 (Big Bang) to -1 (Neolithic) */
   order: number;
   timeLabel: string;
   shortLabel: string;
@@ -53,7 +52,7 @@ export interface PrologueStage {
   subtitle: string;
   summary: string;
   impact: string;
-  visualMode: 'bigbang' | 'earth' | 'life' | 'pangaea' | 'dinosaurs' | 'sapiens' | 'migration' | 'neolithic';
+  visualMode: 'creation_light' | 'eden' | 'flood' | 'babel' | 'first_nations';
   accentColor: string;
   highlights: { label: string; value: string }[];
   keyPoints: {
@@ -62,12 +61,42 @@ export interface PrologueStage {
     label: string;
     detail: string;
   }[];
-  /** Optional migration arcs for Out of Africa etc. */
   arcs?: {
     from: [number, number];
     to: [number, number];
     label?: string;
   }[];
+}
+
+export type ActionType = 'invasion' | 'counterattack' | 'revolution' | 'alliance' | 'voyage' | 'collapse';
+
+export interface HistoricalAction {
+  id: string;
+  startYear: number;
+  endYear: number;
+  type: ActionType;
+  label: string;
+  actor: string;
+  target?: string;
+  /** [lng, lat] */
+  from: [number, number];
+  /** [lng, lat] - same as `from` for stationary pulses like revolutions/collapses */
+  to: [number, number];
+  color: string;
+  description: string;
+}
+
+export interface WorldCity {
+  nameKo: string;
+  nameEn: string;
+  lat: number;
+  lng: number;
+  region: RegionId;
+  /** Minimum zoom level at which this city label appears */
+  minZoom: number;
+  isKorea?: boolean;
+  /** Optional historical name note */
+  ancientName?: string;
 }
 
 export interface PolityInfo {
@@ -80,7 +109,6 @@ export interface PolityInfo {
   color: string;
   summary: string;
   notableFigures?: string[];
-  /** Aliases in GeoJSON NAME/SUBJECTO/PARTOF */
   aliases: string[];
 }
 

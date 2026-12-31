@@ -1,13 +1,15 @@
 import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
-import type { FeatureCollection, Feature, Geometry } from 'geojson';
-import { geoContains } from 'd3-geo';
+import type { FeatureCollection, Feature, Geometry, Position } from 'geojson';
+import { geoContains, geoArea } from 'd3-geo';
 import type { MapSnapshotMeta } from '../types/history';
 
 export interface PolityFeatureProps {
   n: string;
   s?: string;
   p?: string;
+  /** Priority flag (1 = authoritative Korean peninsula layer) */
+  k?: number;
 }
 
 export type PolityFeature = Feature<Geometry, PolityFeatureProps>;
@@ -18,11 +20,53 @@ interface ManifestJson {
 }
 
 let manifestPromise: Promise<MapSnapshotMeta[]> | null = null;
-let landPromise: Promise<FeatureCollection> | null = null;
+let land50Promise: Promise<FeatureCollection> | null = null;
+let land10Promise: Promise<FeatureCollection> | null = null;
 const snapshotCache = new Map<string, PolityFeatureCollection>();
 const inflightMap = new Map<string, Promise<PolityFeatureCollection>>();
 
 const BASE_PATH = './maps/';
+
+/**
+ * Bulletproof spherical winding guard for d3-geo:
+ * Guarantees NO polygon ring ever exceeds a hemisphere (> 2*PI steradians),
+ * completely eliminating globe-wrapping / ocean-flooding artifacts!
+ */
+function rewindRing(ring: Position[], isHole: boolean): Position[] {
+  if (!Array.isArray(ring) || ring.length < 4) return ring;
+  const area = geoArea({ type: 'Polygon', coordinates: [ring] });
+  const needsFlip = isHole ? area < 2 * Math.PI : area > 2 * Math.PI;
+  return needsFlip ? [...ring].reverse() : ring;
+}
+
+function fixFeatureWinding(feat: PolityFeature): PolityFeature | null {
+  const g = feat.geometry;
+  if (!g) return null;
+  if (g.type === 'Polygon') {
+    const coords = g.coordinates.map((ring, idx) => rewindRing(ring, idx > 0));
+    const fixed: Geometry = { type: 'Polygon', coordinates: coords };
+    if (geoArea(fixed) > 2 * Math.PI) {
+      fixed.coordinates = coords.map((r) => [...r].reverse());
+    }
+    if (geoArea(fixed) > 2 * Math.PI) return null;
+    return { ...feat, geometry: fixed };
+  }
+  if (g.type === 'MultiPolygon') {
+    const polys = g.coordinates
+      .map((polyCoords) => {
+        const coords = polyCoords.map((ring, idx) => rewindRing(ring, idx > 0));
+        if (geoArea({ type: 'Polygon', coordinates: coords }) > 2 * Math.PI) {
+          return coords.map((r) => [...r].reverse());
+        }
+        return coords;
+      })
+      .filter((polyCoords) => geoArea({ type: 'Polygon', coordinates: polyCoords }) <= 2 * Math.PI);
+
+    if (polys.length === 0) return null;
+    return { ...feat, geometry: { type: 'MultiPolygon', coordinates: polys } };
+  }
+  return feat;
+}
 
 export async function loadManifest(): Promise<MapSnapshotMeta[]> {
   if (!manifestPromise) {
@@ -37,8 +81,8 @@ export async function loadManifest(): Promise<MapSnapshotMeta[]> {
 }
 
 export async function loadBaseLand(): Promise<FeatureCollection> {
-  if (!landPromise) {
-    landPromise = fetch(`${BASE_PATH}land-50m.json`)
+  if (!land50Promise) {
+    land50Promise = fetch(`${BASE_PATH}land-50m.json`)
       .then((r) => r.json() as Promise<Topology<{ land: GeometryCollection }>>)
       .then((topo) => {
         const res = feature(topo, topo.objects.land);
@@ -46,12 +90,25 @@ export async function loadBaseLand(): Promise<FeatureCollection> {
         return { type: 'FeatureCollection', features: [res as unknown as Feature] };
       });
   }
-  return landPromise;
+  return land50Promise;
 }
 
 /**
- * Finds the best historical border snapshot matching a given year.
+ * Loads ultra-high-resolution 1:10m Natural Earth landmasses on demand when user zooms in!
  */
+export async function loadHighResLand(): Promise<FeatureCollection> {
+  if (!land10Promise) {
+    land10Promise = fetch(`${BASE_PATH}land-10m.json`)
+      .then((r) => r.json() as Promise<Topology<{ land: GeometryCollection }>>)
+      .then((topo) => {
+        const res = feature(topo, topo.objects.land);
+        if (res.type === 'FeatureCollection') return res as FeatureCollection;
+        return { type: 'FeatureCollection', features: [res as unknown as Feature] };
+      });
+  }
+  return land10Promise;
+}
+
 export function pickSnapshotForYear(snapshots: MapSnapshotMeta[], year: number): MapSnapshotMeta | null {
   if (!snapshots.length) return null;
   let chosen = snapshots[0];
@@ -78,7 +135,19 @@ export async function loadSnapshot(meta: MapSnapshotMeta): Promise<PolityFeature
       return r.json() as Promise<Topology<{ polities: GeometryCollection<PolityFeatureProps> }>>;
     })
     .then((topo) => {
-      const fc = feature(topo, topo.objects.polities) as unknown as PolityFeatureCollection;
+      const rawFc = feature(topo, topo.objects.polities) as unknown as PolityFeatureCollection;
+      const fixedFeatures: PolityFeature[] = [];
+      for (const f of rawFc.features) {
+        const fixed = fixFeatureWinding(f);
+        if (fixed) fixedFeatures.push(fixed);
+      }
+      // Sort so priority Korean layers (k:1) always render cleanly ON TOP
+      fixedFeatures.sort((a, b) => (a.properties?.k || 0) - (b.properties?.k || 0));
+
+      const fc: PolityFeatureCollection = {
+        type: 'FeatureCollection',
+        features: fixedFeatures,
+      };
       snapshotCache.set(meta.file, fc);
       inflightMap.delete(meta.file);
       return fc;
@@ -105,7 +174,8 @@ export function prefetchAdjacentSnapshots(snapshots: MapSnapshotMeta[], currentM
 
 /**
  * Finds which historical polity polygon contains [lng, lat].
- * Prefers smaller / more specific polygons if nested (e.g., vassal inside larger region).
+ * If exact point misses slightly along a coastline/island, probes 8 nearby offsets (~0.35 deg)
+ * so clicking any visible territory reliably selects that country!
  */
 export function findPolityAtPoint(
   fc: PolityFeatureCollection | null,
@@ -113,23 +183,53 @@ export function findPolityAtPoint(
   lat: number
 ): PolityFeature | null {
   if (!fc) return null;
-  const matches: PolityFeature[] = [];
-  for (const f of fc.features) {
-    try {
-      if (geoContains(f, [lng, lat])) {
-        matches.push(f);
-      }
-    } catch {
-      // Ignore degenerate polygons
-    }
-  }
-  if (matches.length === 0) return null;
-  if (matches.length === 1) return matches[0];
 
-  // Prefer named polity over generic hunter-gatherer labels if overlapping
-  const specific = matches.find((m) => {
-    const n = (m.properties?.n || '').toLowerCase();
-    return !n.includes('hunter') && !n.includes('gatherer') && !n.includes('nomad');
-  });
-  return specific || matches[0];
+  const queryPoint = (qLng: number, qLat: number): PolityFeature | null => {
+    const matches: PolityFeature[] = [];
+    for (const f of fc.features) {
+      try {
+        if (geoContains(f, [qLng, qLat])) {
+          matches.push(f);
+        }
+      } catch {
+        // Ignore degenerate polygons
+      }
+    }
+    if (matches.length === 0) return null;
+    if (matches.length === 1) return matches[0];
+
+    // Prefer priority Korean layer (k:1) first!
+    const priority = matches.find((m) => m.properties?.k === 1);
+    if (priority) return priority;
+
+    // Prefer smaller / more specific state over huge overlapping continental wrapper
+    const specific = matches
+      .filter((m) => {
+        const n = (m.properties?.n || '').toLowerCase();
+        return !n.includes('hunter') && !n.includes('gatherer') && !n.includes('nomad');
+      })
+      .sort((a, b) => geoArea(a) - geoArea(b));
+    return specific[0] || matches[0];
+  };
+
+  const exact = queryPoint(lng, lat);
+  if (exact) return exact;
+
+  // Gentle coastal tolerance probe (~0.25 deg) so clicking coastlines/islands always registers
+  const offsets: [number, number][] = [
+    [0.25, 0],
+    [-0.25, 0],
+    [0, 0.25],
+    [0, -0.25],
+    [0.2, 0.2],
+    [-0.2, -0.2],
+    [0.2, -0.2],
+    [-0.2, 0.2],
+  ];
+  for (const [dx, dy] of offsets) {
+    const near = queryPoint(lng + dx, lat + dy);
+    if (near) return near;
+  }
+
+  return null;
 }

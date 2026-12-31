@@ -2,13 +2,17 @@ import type { HistoricalEvent, EventCategory, RegionId } from '../types/history'
 import { KOREA_EVENTS } from './koreaEvents';
 import { WORLD_EVENTS } from './worldEvents';
 import { MORE_EVENTS } from './moreEvents';
+import { MEGA_HISTORY_EVENTS } from './megaHistoryEvents';
 
-export const ALL_EVENTS: HistoricalEvent[] = [...KOREA_EVENTS, ...WORLD_EVENTS, ...MORE_EVENTS].sort(
-  (a, b) => {
-    if (a.year !== b.year) return a.year - b.year;
-    return (a.month ?? 0) - (b.month ?? 0);
-  }
-);
+export const ALL_EVENTS: HistoricalEvent[] = [
+  ...KOREA_EVENTS,
+  ...WORLD_EVENTS,
+  ...MORE_EVENTS,
+  ...MEGA_HISTORY_EVENTS,
+].sort((a, b) => {
+  if (a.year !== b.year) return a.year - b.year;
+  return (a.month ?? 0) - (b.month ?? 0);
+});
 
 export const REGION_META: Record<
   RegionId,
@@ -29,15 +33,15 @@ export const CATEGORY_META: Record<
   EventCategory,
   { label: string; color: string; bg: string; border: string }
 > = {
-  cosmic: {
-    label: '태초·선사',
-    color: '#c084fc',
-    bg: 'rgba(168, 85, 247, 0.16)',
-    border: 'rgba(192, 132, 252, 0.4)',
+  creation: {
+    label: '태초·창조',
+    color: '#fbbf24',
+    bg: 'rgba(245, 158, 11, 0.16)',
+    border: 'rgba(251, 191, 36, 0.45)',
   },
   empire: {
     label: '건국·흥망',
-    color: '#fbbf24',
+    color: '#f59e0b',
     bg: 'rgba(245, 158, 11, 0.16)',
     border: 'rgba(251, 191, 36, 0.4)',
   },
@@ -67,9 +71,9 @@ export const CATEGORY_META: Record<
   },
   economy: {
     label: '교역·탐험',
-    color: '#f59e0b',
-    bg: 'rgba(217, 119, 6, 0.16)',
-    border: 'rgba(245, 158, 11, 0.4)',
+    color: '#eab308',
+    bg: 'rgba(234, 179, 8, 0.16)',
+    border: 'rgba(234, 179, 8, 0.4)',
   },
 };
 
@@ -82,19 +86,15 @@ export function formatYear(year: number, month?: number | null, day?: number): s
   return yStr;
 }
 
-/**
- * Window of years around `currentYear` that should glow as "active" on the map,
- * adapting naturally to historical time scale (wider in ancient times, sharper in modern times).
- */
 export function getActiveYearWindow(year: number, hasMonthFilter: boolean): number {
   if (hasMonthFilter) return 0;
-  if (year < -1000) return 220;
-  if (year < 0) return 75;
-  if (year < 1000) return 45;
-  if (year < 1500) return 28;
-  if (year < 1800) return 15;
-  if (year < 1900) return 7;
-  return 3;
+  if (year < -1000) return 260;
+  if (year < 0) return 90;
+  if (year < 1000) return 60;
+  if (year < 1500) return 40;
+  if (year < 1800) return 22;
+  if (year < 1900) return 10;
+  return 4;
 }
 
 export function getEventsForTime(
@@ -111,7 +111,6 @@ export function getEventsForTime(
     if (category !== 'all' && e.category !== category) return false;
 
     if (month !== null) {
-      // Exact year & month (or spanning that year, or matching year with unspecified month)
       const inYear = e.endYear ? year >= e.year && year <= e.endYear : Math.abs(e.year - year) <= 1;
       if (!inYear) return false;
       if (e.year === year && e.month === month) return true;
@@ -130,10 +129,6 @@ export function getEventsForTime(
   });
 }
 
-/**
- * Great-circle-like quick degree distance to extract the chronological timeline of events
- * around any clicked point on the map.
- */
 export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;

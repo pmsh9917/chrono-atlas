@@ -194,7 +194,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
           {/* Colored era background bar behind slider */}
           <div className="pointer-events-none absolute left-0 right-0 top-[11px] h-1.5 rounded-full overflow-hidden flex opacity-60">
             <div
-              style={{ width: `${(PROLOGUE_SLIDER_MAX / SLIDER_MAX) * 100}%`, backgroundColor: '#a855f7' }}
+              style={{ width: `${(PROLOGUE_SLIDER_MAX / SLIDER_MAX) * 100}%`, backgroundColor: '#fbbf24' }}
             />
             <div style={{ width: '14%', backgroundColor: '#f59e0b' }} />
             <div style={{ width: '16%', backgroundColor: '#ef4444' }} />
@@ -217,7 +217,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
 
           {/* Key Milestone Tick Labels */}
           <div className="flex justify-between text-[10px] font-mono-num text-slate-400 px-0.5 mt-0.5">
-            <span>빅뱅</span>
+            <span className="text-amber-300 font-semibold">천지창조</span>
             <span>BC 3000</span>
             <span>BC 500</span>
             <span>AD 500</span>

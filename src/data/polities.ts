@@ -235,6 +235,7 @@ export const POLITY_LORE: PolityInfo[] = [
       'Imperial Japan',
       'Imperial Japan (Fujiwara)',
       'Shogun Japan (Kamakura)',
+      'Japan (Muromachi Shogunate)',
       'Japan (Warring States)',
       'Tokugawa Shogunate',
       'Japan (USA)',
@@ -548,7 +549,52 @@ const NAME_KO_MAP: Record<string, string> = {
   'Imperial Japan': '일본 제국',
   'Imperial Japan (Fujiwara)': '일본 (헤이안 시대)',
   'Shogun Japan (Kamakura)': '일본 (가마쿠라 막부)',
+  'Japan (Muromachi Shogunate)': '일본 (무로마치 막부)',
   'Japan (Warring States)': '일본 (전국시대)',
+  'Ming Empire': '명나라',
+  'Qing Empire': '청나라',
+  'Goryeo': '고려',
+  'Joseon': '조선',
+  'Korean Empire': '대한제국',
+  'Liao': '요나라 (거란)',
+  'Jin Dynasty': '금나라 (여진)',
+  'Iroquois': '이로쿼이 연맹',
+  'Aztec Empire': '아즈텍 제국',
+  'Inca Empire': '잉카 제국',
+  'Maya city-states': '마야 도시국가',
+  'Mayas': '마야 문명',
+  'Viceroyalty of Peru': '페루 부왕령',
+  'Viceroyalty of New Granada': '누에바그라나다 부왕령',
+  'Mughal Empire': '무굴 제국',
+  'Delhi Sultanate': '델리 술탄국',
+  'Maurya Empire': '마우리아 제국',
+  'Gupta Empire': '굽타 제국',
+  'Achaemenid Empire': '아케메네스 페르시아',
+  'Macedonian Empire': '알렉산드로스 제국',
+  'Umayyad Caliphate': '우마이야 칼리파',
+  'Abbasid Caliphate': '아바스 칼리파',
+  'Seljuk Empire': '셀주크 제국',
+  'Mamluk Sultanate': '맘루크 술탄국',
+  'Frankish Empire': '프랑크 제국',
+  'Kingdom of France': '프랑스 왕국',
+  'Kingdom of England': '잉글랜드 왕국',
+  'Kievan Rus': '키예프 루스',
+  'Muscovy': '모스크바 대공국',
+  'Tsardom of Russia': '러시아 차르국',
+  'Ilkhanate': '일 칸국 (몽골)',
+  'Chagatai Khanate': '차가타이 칸국 (몽골)',
+  'Golden Horde': '킵차크 칸국 (몽골)',
+  'Khanate of the Golden Horde': '킵차크 칸국 (몽골)',
+  'Timurid Empire': '티무르 제국',
+  'Dutch Republic': '네덜란드 공화국',
+  'British India': '영국령 인도',
+  'French Indochina': '프랑스령 인도차이나',
+  'French West Africa': '프랑스령 서아프리카',
+  'Belgian Congo': '벨기에령 콩고',
+  'Union of South Africa': '남아프리카 연방',
+  'Nazi Germany': '나치 독일',
+  'West Germany': '서독',
+  'East Germany': '동독',
   'Japan (USA)': '일본 (미 군정기)',
   'Koguryo': '고구려',
   'Paekche': '백제',
@@ -640,10 +686,11 @@ export function resolvePolityDisplay(rawName: string | null | undefined, year: n
   nameEn: string;
   info: PolityInfo | null;
   color: string;
+  isRecognizedState: boolean;
 } {
   const clean = (rawName || '').trim();
   if (!clean) {
-    return { nameKo: '미확인 영역', nameEn: 'Unclaimed', info: null, color: '#1e293b' };
+    return { nameKo: '해양 · 공해', nameEn: 'Ocean', info: null, color: '#1e293b', isRecognizedState: false };
   }
 
   const lower = clean.toLowerCase();
@@ -665,6 +712,7 @@ export function resolvePolityDisplay(rawName: string | null | undefined, year: n
         nameEn: info.nameEn,
         info,
         color: info.color,
+        isRecognizedState: true,
       };
     }
   }
@@ -672,10 +720,10 @@ export function resolvePolityDisplay(rawName: string | null | undefined, year: n
   // Unified Silla after 676
   if (lower === 'silla' && year >= 676) {
     const info = POLITY_LORE.find((p) => p.key === 'silla')!;
-    return { nameKo: '통일신라', nameEn: 'Unified Silla', info, color: info.color };
+    return { nameKo: '통일신라', nameEn: 'Unified Silla', info, color: info.color, isRecognizedState: true };
   }
 
-  // Republic of China after 1912 Xinhai Revolution (upstream 1914 snapshot still uses "Manchu Empire")
+  // Republic of China after 1912 Xinhai Revolution
   if (lower === 'manchu empire' && year >= 1912) {
     const info = POLITY_LORE.find((p) => p.key === 'china') || null;
     return {
@@ -683,6 +731,7 @@ export function resolvePolityDisplay(rawName: string | null | undefined, year: n
       nameEn: 'Republic of China',
       info,
       color: '#ef4444',
+      isRecognizedState: true,
     };
   }
 
@@ -695,27 +744,57 @@ export function resolvePolityDisplay(rawName: string | null | undefined, year: n
       nameEn: clean,
       info: matchedLore,
       color: matchedLore.color,
+      isRecognizedState: true,
     };
   }
 
-  // Partial substring match for major empires
+  // Direct Korean dictionary match (known historical states, empires, countries)
+  if (NAME_KO_MAP[clean]) {
+    return {
+      nameKo: NAME_KO_MAP[clean],
+      nameEn: clean,
+      info: null,
+      color: hashPolityColor(clean),
+      isRecognizedState: true,
+    };
+  }
+
+  // Partial substring match for major empires (e.g. "Spanish Florida", "British Canada")
   for (const [alias, lore] of ALIAS_TO_LORE.entries()) {
     if (alias.length >= 5 && lower.includes(alias)) {
       return {
-        nameKo: NAME_KO_MAP[clean] || `${lore.nameKo} (${clean})`,
+        nameKo: `${lore.nameKo}령`,
         nameEn: clean,
         info: lore,
         color: lore.color,
+        isRecognizedState: true,
       };
     }
   }
 
-  const translated = NAME_KO_MAP[clean] || clean;
+  // Recognized state keywords (Empire, Kingdom, Sultanate, Caliphate, Republic, Dynasty, Khanate, Duchy, Colony)
+  const stateKeyword =
+    /(empire|kingdom|sultanate|caliphate|republic|dynasty|khanate|shogunate|duchy|principality|viceroyalty|dominion|confederation|federation|commonwealth|colony|protectorate|tsardom|emirate|states|union)/i.test(
+      clean
+    );
+
+  if (stateKeyword) {
+    return {
+      nameKo: clean,
+      nameEn: clean,
+      info: null,
+      color: hashPolityColor(clean),
+      isRecognizedState: true,
+    };
+  }
+
+  // Otherwise: minor indigenous/tribal/prehistoric area (keep subtle & clutter-free on map!)
   return {
-    nameKo: translated,
+    nameKo: `${clean} (지역 부족·토착 권역)`,
     nameEn: clean,
     info: null,
-    color: hashPolityColor(clean),
+    color: '#243247',
+    isRecognizedState: false,
   };
 }
 

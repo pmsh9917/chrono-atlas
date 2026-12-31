@@ -2,7 +2,7 @@ import { PROLOGUE_STAGES } from '../data/prologue';
 
 /**
  * Non-linear timeline slider mapping (0..1000):
- *  - 0..140   : Cosmic & Prehistoric Prologue (8 stages: Big Bang -> Neolithic)
+ *  - 0..140   : Creation Prologue (5 stages: 천지창조 -> 에덴 -> 대홍수 -> 바벨탑 -> 고대 국가 탄생)
  *  - 140..280 : BC 3000 ~ BC 500  (Ancient Civilizations & Gojoseon)
  *  - 280..440 : BC 500  ~ AD 500  (Classical Empires & Three Kingdoms)
  *  - 440..600 : AD 500  ~ AD 1400 (Medieval, Balhae, Goryeo, Mongols)

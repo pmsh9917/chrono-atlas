@@ -8,6 +8,7 @@ import type {
   ClickedLocationContext,
 } from './types/history';
 import { PROLOGUE_STAGES } from './data/prologue';
+import { HISTORICAL_ACTIONS } from './data/historicalActions';
 import {
   ALL_EVENTS,
   REGION_META,
@@ -19,6 +20,7 @@ import { resolvePolityDisplay } from './data/polities';
 import {
   loadManifest,
   loadBaseLand,
+  loadHighResLand,
   pickSnapshotForYear,
   loadSnapshot,
   prefetchAdjacentSnapshots,
@@ -51,7 +53,7 @@ const CATEGORY_LIST: (EventCategory | 'all')[] = [
 ];
 
 export function App() {
-  // Timeline state: start at Prologue Stage 0 (Big Bang — 세상의 시작!)
+  // Start at Creation Prologue Stage 0 (천지창조)
   const [sliderPos, setSliderPos] = useState<number>(8);
   const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -61,9 +63,10 @@ export function App() {
   const [scope, setScope] = useState<'all' | 'korea' | 'world'>('all');
   const [categoryFilter, setCategoryFilter] = useState<EventCategory | 'all'>('all');
 
-  // Map data state
+  // Map data state (50m fast initial + 10m ultra-sharp zoom-in upgrade!)
   const [manifest, setManifest] = useState<MapSnapshotMeta[]>([]);
   const [baseLand, setBaseLand] = useState<FeatureCollection | null>(null);
+  const [highResLand, setHighResLand] = useState<FeatureCollection | null>(null);
   const [currentSnapshotMeta, setCurrentSnapshotMeta] = useState<MapSnapshotMeta | null>(null);
   const [polities, setPolities] = useState<PolityFeatureCollection | null>(null);
 
@@ -79,18 +82,34 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [hasGeminiKey, setHasGeminiKey] = useState<boolean>(() => getStoredGeminiKey().length > 0);
 
-  // Derived timeline position
   const timelinePos = useMemo(() => sliderToPosition(sliderPos), [sliderPos]);
   const mode = timelinePos.mode;
   const prologueStageIndex = mode === 'prologue' ? timelinePos.stageIndex : 0;
   const prologueStage = mode === 'prologue' ? PROLOGUE_STAGES[prologueStageIndex] : null;
   const currentYear = mode === 'history' ? timelinePos.year : -10000;
 
-  // Load manifest + Natural Earth 50m base land on mount
+  // Load manifest + 50m base land immediately, then preload 10m ultra-high-res land cleanly in background
   useEffect(() => {
     loadManifest().then(setManifest).catch(console.error);
-    loadBaseLand().then(setBaseLand).catch(console.error);
+    loadBaseLand()
+      .then((land) => {
+        setBaseLand(land);
+        // Preload ultra-high-res 1:10M coastlines smoothly after initial paint
+        setTimeout(() => {
+          loadHighResLand().then(setHighResLand).catch(() => {});
+        }, 1200);
+      })
+      .catch(console.error);
   }, []);
+
+  const handleZoomChange = useCallback(
+    (k: number) => {
+      if (k >= 2.2 && !highResLand) {
+        loadHighResLand().then(setHighResLand).catch(() => {});
+      }
+    },
+    [highResLand]
+  );
 
   // Load matching historical border TopoJSON whenever snapshot target changes
   useEffect(() => {
@@ -114,7 +133,6 @@ export function App() {
     };
   }, [mode, currentYear, manifest, currentSnapshotMeta?.file, polities]);
 
-  // Auto-switch drawer between prologue and history feed when crossing boundary
   const prevModeRef = useRef(mode);
   useEffect(() => {
     if (prevModeRef.current !== mode) {
@@ -162,6 +180,15 @@ export function App() {
     return getEventsForTime(currentYear, selectedMonth, scope, categoryFilter);
   }, [mode, currentYear, selectedMonth, scope, categoryFilter]);
 
+  // Active animated historical actions (wars, invasions, revolutions, collapses, voyages)
+  const activeActions = useMemo(() => {
+    if (mode !== 'history') return [];
+    const margin = currentYear < 1500 ? 8 : currentYear < 1900 ? 2 : 1;
+    return HISTORICAL_ACTIONS.filter(
+      (a) => currentYear >= a.startYear - margin && currentYear <= a.endYear + margin
+    );
+  }, [mode, currentYear]);
+
   const flyTo = useCallback((lng: number, lat: number, zoom: number) => {
     setCameraTarget({ lng, lat, zoom, nonce: Date.now() + Math.random() });
   }, []);
@@ -179,7 +206,7 @@ export function App() {
     setSliderPos(pos);
   }, []);
 
-  // Re-resolve clicked location's polity dynamically when the user scrubs time while inspecting a location
+  // Re-resolve clicked location's polity & time-synced events dynamically whenever user moves time!
   useEffect(() => {
     if (mode !== 'history' || drawerMode !== 'location' || !clickedCoord || !polities) return;
     const hit = findPolityAtPoint(polities, clickedCoord.lng, clickedCoord.lat);
@@ -187,11 +214,12 @@ export function App() {
     const resolved = rawName ? resolvePolityDisplay(rawName, currentYear) : null;
     const isNearKorea =
       clickedCoord.lat >= 33 && clickedCoord.lat <= 43 && clickedCoord.lng >= 124 && clickedCoord.lng <= 131;
-    const radiusKm = isNearKorea ? 620 : 1250;
+    const radiusKm = isNearKorea ? 680 : 1450;
     const locationTimeline = getEventsNearLocation(clickedCoord.lat, clickedCoord.lng, radiusKm);
-    const nearbyEventsAtTime = locationTimeline.filter(
-      (e) => Math.abs(e.year - currentYear) <= (currentYear < 1500 ? 120 : 35)
-    );
+    const timeWin = currentYear < 0 ? 180 : currentYear < 1500 ? 100 : currentYear < 1900 ? 35 : 10;
+    const nearbyEventsAtTime = locationTimeline
+      .filter((e) => Math.abs(e.year - currentYear) <= timeWin)
+      .sort((a, b) => Math.abs(a.year - currentYear) - Math.abs(b.year - currentYear));
 
     setClickedLocation({
       lng: clickedCoord.lng,
@@ -243,7 +271,6 @@ export function App() {
 
   const handleMapLocationClick = useCallback(
     (lng: number, lat: number, polity: PolityFeature | null) => {
-      // Pause time so user can calmly explore "that place at that time"
       setIsPlaying(false);
       setClickedCoord({ lng, lat });
 
@@ -256,14 +283,14 @@ export function App() {
       const rawName = polity?.properties?.n || null;
       const resolved = rawName ? resolvePolityDisplay(rawName, currentYear) : null;
 
-      // Radius adapts: tighter around Korea/Europe, broader on large continents
       const isNearKorea = lat >= 33 && lat <= 43 && lng >= 124 && lng <= 131;
-      const radiusKm = isNearKorea ? 620 : 1250;
+      const radiusKm = isNearKorea ? 680 : 1450;
 
       const locationTimeline = getEventsNearLocation(lat, lng, radiusKm);
-      const nearbyEventsAtTime = locationTimeline.filter(
-        (e) => Math.abs(e.year - currentYear) <= (currentYear < 1500 ? 120 : 35)
-      );
+      const timeWin = currentYear < 0 ? 180 : currentYear < 1500 ? 100 : currentYear < 1900 ? 35 : 10;
+      const nearbyEventsAtTime = locationTimeline
+        .filter((e) => Math.abs(e.year - currentYear) <= timeWin)
+        .sort((a, b) => Math.abs(a.year - currentYear) - Math.abs(b.year - currentYear));
 
       setClickedLocation({
         lng,
@@ -290,7 +317,7 @@ export function App() {
         const nextStage = prologueStageIndex + direction;
         if (nextStage < 0) return;
         if (nextStage >= PROLOGUE_STAGES.length) {
-          setSliderPos(yearToSlider(-3000));
+          setSliderPos(yearToSlider(-2333));
           setDrawerMode('feed');
         } else {
           setSliderPos(prologueStageToSlider(nextStage));
@@ -298,7 +325,6 @@ export function App() {
         return;
       }
 
-      // If month filter is active, step month-by-month!
       if (selectedMonth !== null) {
         let nextM = selectedMonth + direction;
         let nextY = currentYear;
@@ -315,7 +341,6 @@ export function App() {
         return;
       }
 
-      // Otherwise jump to next/previous historical event in chronological order
       if (direction > 0) {
         const nextEv = ALL_EVENTS.find((e) => e.year > currentYear);
         if (nextEv) {
@@ -335,7 +360,6 @@ export function App() {
     [mode, prologueStageIndex, selectedMonth, currentYear]
   );
 
-  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
@@ -365,14 +389,15 @@ export function App() {
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#050811] text-slate-100">
-      {/* Interactive Full-Viewport Dark Modern Atlas Map */}
       <WorldAtlasMap
         mode={mode}
         prologueStage={prologueStage}
         currentYear={currentYear}
         baseLand={baseLand}
+        highResLand={highResLand}
         polities={polities}
         activeEvents={activeEvents}
+        activeActions={activeActions}
         selectedEventId={selectedEvent?.id || null}
         selectedPolityName={clickedLocation?.polityRawName || null}
         clickedCoord={clickedCoord}
@@ -383,9 +408,9 @@ export function App() {
           setDrawerMode('prologue');
           setDrawerOpen(true);
         }}
+        onZoomChange={handleZoomChange}
       />
 
-      {/* Top Floating HUD */}
       <TopHud
         mode={mode}
         prologueStage={prologueStage}
@@ -402,7 +427,6 @@ export function App() {
         onToggleDrawer={() => setDrawerOpen((o) => !o)}
       />
 
-      {/* Compact Floating Category Filter Pills (History Mode, Top-Left) */}
       {mode === 'history' && (
         <div className="fixed left-4 top-[82px] z-20 hidden md:flex items-center gap-1 atlas-glass-soft rounded-xl p-1">
           {CATEGORY_LIST.map((cat) => {
@@ -431,7 +455,6 @@ export function App() {
         </div>
       )}
 
-      {/* Right Sliding Inspector Drawer */}
       <InspectorDrawer
         open={drawerOpen}
         drawerMode={drawerMode}
@@ -454,7 +477,6 @@ export function App() {
         }}
       />
 
-      {/* Bottom Master Timeline Dock */}
       <TimelineDock
         sliderPos={sliderPos}
         mode={mode}
@@ -471,7 +493,6 @@ export function App() {
         onStepTime={handleStepTime}
       />
 
-      {/* Gemini API & Shortcuts Settings Modal */}
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
