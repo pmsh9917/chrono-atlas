@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   X,
   Sparkles,
@@ -14,6 +14,9 @@ import {
   Check,
   ChevronRight,
   Compass,
+  Play,
+  Pause,
+  ChevronLeft,
 } from 'lucide-react';
 import type {
   HistoricalEvent,
@@ -38,6 +41,7 @@ interface InspectorDrawerProps {
   drawerMode: DrawerMode;
   currentYear: number;
   selectedMonth: number | null;
+  isPlaying: boolean;
   prologueStage: PrologueStage | null;
   activeEvents: HistoricalEvent[];
   selectedEvent: HistoricalEvent | null;
@@ -46,6 +50,9 @@ interface InspectorDrawerProps {
   onClose: () => void;
   onSwitchToFeed: () => void;
   onSelectEvent: (ev: HistoricalEvent, jumpTime?: boolean) => void;
+  onPreviewLocationEvent: (ev: HistoricalEvent) => void;
+  onPlayLocationHistory: (startYear: number) => void;
+  onTogglePlay: () => void;
   onOpenSettings: () => void;
   onNextPrologue?: () => void;
   onEnterHistory?: () => void;
@@ -56,6 +63,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
   drawerMode,
   currentYear,
   selectedMonth,
+  isPlaying,
   prologueStage,
   activeEvents,
   selectedEvent,
@@ -64,6 +72,9 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
   onClose,
   onSwitchToFeed,
   onSelectEvent,
+  onPreviewLocationEvent,
+  onPlayLocationHistory,
+  onTogglePlay,
   onOpenSettings,
   onNextPrologue,
   onEnterHistory,
@@ -74,14 +85,41 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
   const [aiError, setAiError] = useState<string | null>(null);
   const [followUp, setFollowUp] = useState('');
   const [copiedNotice, setCopiedNotice] = useState(false);
-  const activeTimelineItemRef = useRef<HTMLButtonElement | null>(null);
+  const drawerBodyRef = useRef<HTMLDivElement | null>(null);
+  const activeTimelineItemRef = useRef<HTMLDivElement | null>(null);
 
-  // Auto-scroll the location's historical timeline to follow currentYear as user scrubs time!
-  useEffect(() => {
-    if (drawerMode === 'location' && locationTab === 'timeline' && activeTimelineItemRef.current) {
-      activeTimelineItemRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  // Compute closest event index/id cleanly so auto-scroll ONLY fires when the active event actually changes
+  const closestTimelineInfo = useMemo(() => {
+    const list = clickedLocation?.locationTimeline || [];
+    if (list.length === 0) return { idx: -1, id: null as string | null };
+    let bestIdx = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const d = Math.abs(list[i].year - currentYear);
+      if (d < bestDiff) {
+        bestDiff = d;
+        bestIdx = i;
+      }
     }
-  }, [currentYear, drawerMode, locationTab]);
+    return { idx: bestIdx, id: list[bestIdx].id };
+  }, [clickedLocation?.locationTimeline, currentYear]);
+
+  // Smoothly scroll ONLY inside the drawer body (never fighting user scroll or canceling smooth animations!)
+  useEffect(() => {
+    if (drawerMode !== 'location' || locationTab !== 'timeline') return;
+    const container = drawerBodyRef.current;
+    const item = activeTimelineItemRef.current;
+    if (!container || !item) return;
+
+    const cRect = container.getBoundingClientRect();
+    const iRect = item.getBoundingClientRect();
+    const targetTop =
+      container.scrollTop + (iRect.top - cRect.top) - cRect.height * 0.42 + iRect.height * 0.5;
+    container.scrollTo({
+      top: Math.max(0, targetTop),
+      behavior: isPlaying ? 'auto' : 'smooth',
+    });
+  }, [closestTimelineInfo.id, drawerMode, locationTab, isPlaying]);
 
   // Reset AI thread whenever selected subject changes
   const subjectKey =
@@ -323,7 +361,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
       </div>
 
       {/* Drawer Body */}
-      <div className="flex-1 overflow-y-auto p-4">
+      <div ref={drawerBodyRef} className="flex-1 overflow-y-auto overscroll-contain p-4">
         {/* === MODE 1: PROLOGUE STAGE === */}
         {drawerMode === 'prologue' && prologueStage && (
           <div>
@@ -615,11 +653,85 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
                 {renderDeepDiveBar()}
               </div>
             ) : (
-              /* Chronological Flow of Events at This Location — Auto-Synced to Current Year! */
+              /* Chronological Flow of Events at This Location — Interactive & Playable! */
               <div>
-                <p className="text-[11px] text-slate-400 mb-3">
-                  타임라인을 앞뒤로 움직이면 <strong className="text-cyan-300">{formatYear(currentYear)}</strong>에 가장 가까운 사건으로 자동 추적됩니다.
-                </p>
+                <div className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 mb-3 space-y-2">
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    클릭한 이 지역에서 고대부터 현대까지 일어난 사건 연표입니다. 아래{' '}
+                    <strong className="text-amber-300">자동 재생</strong> 또는 사건을 누르면 지도가 그 시대로 바로 바뀝니다.
+                  </p>
+
+                  {clickedLocation.locationTimeline.length > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => {
+                          if (isPlaying) {
+                            onTogglePlay();
+                          } else {
+                            const firstYear = clickedLocation.locationTimeline[0].year;
+                            const lastYear =
+                              clickedLocation.locationTimeline[clickedLocation.locationTimeline.length - 1]
+                                .year;
+                            // If already at/past the end, restart from this land's earliest event
+                            const startFrom =
+                              currentYear >= lastYear - 1 ? firstYear : Math.max(firstYear, currentYear);
+                            onPlayLocationHistory(startFrom);
+                          }
+                        }}
+                        className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                          isPlaying
+                            ? 'bg-amber-500/90 hover:bg-amber-400 text-slate-950'
+                            : 'bg-cyan-500/25 hover:bg-cyan-500/35 border border-cyan-400/40 text-cyan-100'
+                        }`}
+                      >
+                        {isPlaying ? (
+                          <>
+                            <Pause className="w-3.5 h-3.5 fill-current" />
+                            <span>일시정지</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                            <span>이 땅의 역사 재생</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        onClick={() => {
+                          const prevIdx = Math.max(0, closestTimelineInfo.idx - 1);
+                          const ev = clickedLocation.locationTimeline[prevIdx];
+                          if (ev) onPreviewLocationEvent(ev);
+                        }}
+                        disabled={closestTimelineInfo.idx <= 0}
+                        title="이 지역의 이전 사건으로 이동"
+                        className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-35 transition cursor-pointer flex items-center gap-0.5 text-[11px]"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                        <span>이전</span>
+                      </button>
+
+                      <button
+                        onClick={() => {
+                          const nextIdx = Math.min(
+                            clickedLocation.locationTimeline.length - 1,
+                            closestTimelineInfo.idx + 1
+                          );
+                          const ev = clickedLocation.locationTimeline[nextIdx];
+                          if (ev) onPreviewLocationEvent(ev);
+                        }}
+                        disabled={
+                          closestTimelineInfo.idx >= clickedLocation.locationTimeline.length - 1
+                        }
+                        title="이 지역의 다음 사건으로 이동"
+                        className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-35 transition cursor-pointer flex items-center gap-0.5 text-[11px]"
+                      >
+                        <span>다음</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
 
                 {clickedLocation.locationTimeline.length === 0 ? (
                   <div className="text-center py-8 text-xs text-slate-400 bg-slate-900/50 rounded-xl border border-slate-800">
@@ -627,61 +739,70 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
                   </div>
                 ) : (
                   <div className="relative pl-4 border-l border-slate-700/80 space-y-2.5">
-                    {(() => {
-                      // Find single closest event index to currentYear for auto-scroll & highlight
-                      let closestIdx = 0;
-                      let bestDiff = Infinity;
-                      clickedLocation.locationTimeline.forEach((ev, idx) => {
-                        const d = Math.abs(ev.year - currentYear);
-                        if (d < bestDiff) {
-                          bestDiff = d;
-                          closestIdx = idx;
-                        }
-                      });
-
-                      return clickedLocation.locationTimeline.map((ev, idx) => {
-                        const isClosest = idx === closestIdx;
-                        const isNearCurrent = Math.abs(ev.year - currentYear) <= (currentYear < 1500 ? 60 : 15);
-                        const cat = CATEGORY_META[ev.category];
-                        return (
-                          <button
-                            key={ev.id}
-                            ref={isClosest ? activeTimelineItemRef : null}
-                            onClick={() => onSelectEvent(ev, true)}
-                            className={`relative w-full text-left p-2.5 rounded-xl border transition cursor-pointer ${
-                              isClosest
-                                ? 'bg-cyan-500/20 border-cyan-400 shadow-lg shadow-cyan-500/10'
-                                : isNearCurrent
-                                ? 'bg-cyan-500/10 border-cyan-500/35'
-                                : 'bg-slate-900/70 border-slate-800 hover:border-slate-600 hover:bg-slate-800/80'
-                            }`}
-                          >
-                            <span
-                              className="absolute -left-[21px] top-3.5 w-2.5 h-2.5 rounded-full border-2 border-slate-950"
-                              style={{ backgroundColor: isClosest ? '#38bdf8' : cat.color }}
-                            />
-                            <div className="flex items-center justify-between gap-2 text-[10px]">
-                              <span className="font-mono-num font-bold text-cyan-300 flex items-center gap-1.5">
-                                {formatYear(ev.year, ev.month)}
-                                {isClosest && (
-                                  <span className="px-1.5 py-0.2 rounded bg-cyan-400 text-slate-950 text-[9px] font-extrabold">
-                                    현재 시점
-                                  </span>
-                                )}
-                              </span>
-                              <span style={{ color: cat.color }}>{cat.label}</span>
-                            </div>
-                            <div className="text-xs font-bold text-slate-100 mt-0.5 leading-snug">
-                              {ev.region === 'korea' ? '🇰🇷 ' : ''}
-                              {ev.title}
-                            </div>
-                            <div className="text-[11px] text-slate-400 mt-1 line-clamp-2">
-                              {ev.summary}
-                            </div>
-                          </button>
-                        );
-                      });
-                    })()}
+                    {clickedLocation.locationTimeline.map((ev, idx) => {
+                      const isClosest = idx === closestTimelineInfo.idx;
+                      const isNearCurrent =
+                        Math.abs(ev.year - currentYear) <= (currentYear < 1500 ? 60 : 15);
+                      const cat = CATEGORY_META[ev.category];
+                      return (
+                        <div
+                          key={ev.id}
+                          ref={isClosest ? activeTimelineItemRef : null}
+                          onClick={() => onPreviewLocationEvent(ev)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onPreviewLocationEvent(ev);
+                            }
+                          }}
+                          className={`relative w-full text-left p-2.5 rounded-xl border transition cursor-pointer ${
+                            isClosest
+                              ? 'bg-cyan-500/20 border-cyan-400 shadow-lg shadow-cyan-500/10'
+                              : isNearCurrent
+                              ? 'bg-cyan-500/10 border-cyan-500/35'
+                              : 'bg-slate-900/70 border-slate-800 hover:border-slate-600 hover:bg-slate-800/80'
+                          }`}
+                        >
+                          <span
+                            className="absolute -left-[21px] top-3.5 w-2.5 h-2.5 rounded-full border-2 border-slate-950"
+                            style={{ backgroundColor: isClosest ? '#38bdf8' : cat.color }}
+                          />
+                          <div className="flex items-center justify-between gap-2 text-[10px]">
+                            <span className="font-mono-num font-bold text-cyan-300 flex items-center gap-1.5">
+                              {formatYear(ev.year, ev.month)}
+                              {isClosest && (
+                                <span className="px-1.5 py-0.2 rounded bg-cyan-400 text-slate-950 text-[9px] font-extrabold">
+                                  현재 시점
+                                </span>
+                              )}
+                            </span>
+                            <span style={{ color: cat.color }}>{cat.label}</span>
+                          </div>
+                          <div className="text-xs font-bold text-slate-100 mt-0.5 leading-snug">
+                            {ev.region === 'korea' ? '🇰🇷 ' : ''}
+                            {ev.title}
+                          </div>
+                          <div className="text-[11px] text-slate-400 mt-1 line-clamp-2">
+                            {ev.summary}
+                          </div>
+                          <div className="mt-1.5 flex items-center justify-between text-[10px]">
+                            <span className="text-slate-500">클릭하면 이 연도로 지도 이동</span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectEvent(ev, true);
+                              }}
+                              className="px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 font-semibold transition cursor-pointer"
+                            >
+                              상세 · AI →
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

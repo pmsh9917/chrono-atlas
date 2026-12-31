@@ -257,6 +257,20 @@ export function App() {
     if (isWideScreen()) setDrawerOpen(true);
   }, []);
 
+  const handlePreviewLocationEvent = useCallback((ev: HistoricalEvent) => {
+    setIsPlaying(false);
+    setSliderPos(yearToSlider(ev.year));
+    setSelectedMonth(ev.month ?? null);
+    setSelectedEvent(ev);
+    // Keep drawer in 'location' mode so user stays in "이 땅의 역사 흐름" while watching the map morph!
+  }, []);
+
+  const handlePlayLocationHistory = useCallback((startYear: number) => {
+    setSelectedMonth(null);
+    setSliderPos(yearToSlider(startYear));
+    setIsPlaying(true);
+  }, []);
+
   const handleSelectEvent = useCallback(
     (ev: HistoricalEvent, jumpTime = false) => {
       setIsPlaying(false);
@@ -467,6 +481,7 @@ export function App() {
         drawerMode={drawerMode}
         currentYear={currentYear}
         selectedMonth={selectedMonth}
+        isPlaying={isPlaying}
         prologueStage={prologueStage}
         activeEvents={activeEvents}
         selectedEvent={selectedEvent}
@@ -475,6 +490,9 @@ export function App() {
         onClose={() => setDrawerOpen(false)}
         onSwitchToFeed={() => setDrawerMode('feed')}
         onSelectEvent={handleSelectEvent}
+        onPreviewLocationEvent={handlePreviewLocationEvent}
+        onPlayLocationHistory={handlePlayLocationHistory}
+        onTogglePlay={() => setIsPlaying((p) => !p)}
         onOpenSettings={() => setSettingsOpen(true)}
         onNextPrologue={() => handleJumpToPrologueStage(prologueStageIndex + 1)}
         onEnterHistory={() => {
