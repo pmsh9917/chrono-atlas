@@ -644,7 +644,7 @@ export function App() {
 
       {/* Active Map Quest Tracker Floating Pill */}
       {activeQuest && (
-        <div className="fixed left-1/2 -translate-x-1/2 top-[76px] z-30 w-[calc(100vw-32px)] max-w-lg">
+        <div className="fixed left-1/2 -translate-x-1/2 top-[112px] z-30 w-[calc(100vw-32px)] max-w-lg">
           <div className="atlas-glass rounded-2xl px-4 py-2.5 border border-amber-400/50 bg-gradient-to-r from-amber-950/70 via-slate-950/90 to-cyan-950/70 shadow-2xl flex items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="flex items-center gap-2 text-xs font-extrabold text-amber-300">
@@ -672,7 +672,7 @@ export function App() {
 
       {/* Celebration Toast when completing quest or unlocking Hero Card */}
       {celebrationToast && (
-        <div className="fixed left-1/2 -translate-x-1/2 top-[134px] z-50 w-[calc(100vw-32px)] max-w-md">
+        <div className="fixed left-1/2 -translate-x-1/2 top-[176px] z-50 w-[calc(100vw-32px)] max-w-md">
           <div className="atlas-glass rounded-2xl p-4 border border-emerald-400/60 bg-gradient-to-r from-emerald-950/85 via-slate-950/95 to-amber-950/85 shadow-2xl flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <CheckCircle2 className="w-7 h-7 text-emerald-400 shrink-0" />

@@ -279,12 +279,12 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
 
           {mode === 'prologue' && (
             <div className="ml-auto flex items-center gap-1 pl-2 border-l border-slate-700/60 shrink-0">
-              <Sparkles className="w-3 h-3 text-amber-400" />
+              <Sparkles className="w-3 h-3 text-amber-400 shrink-0" />
               {prologueStages.map((st, idx) => (
                 <button
                   key={st.id}
                   onClick={() => onSliderChange(prologueStageToSlider(idx))}
-                  className={`px-2 py-0.5 rounded text-[10px] transition cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded text-[10px] whitespace-nowrap transition cursor-pointer ${
                     idx === prologueStageIndex
                       ? 'bg-amber-500/30 text-amber-200 font-bold'
                       : 'text-slate-400 hover:text-slate-200'

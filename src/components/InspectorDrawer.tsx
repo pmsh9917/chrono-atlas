@@ -379,6 +379,8 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
       {/* Always-visible question input for kids */}
       <form onSubmit={handleFollowUpSubmit} className="flex gap-1.5">
         <input
+          id="atlas-ai-teacher-input"
+          name="atlas-ai-teacher-input"
           type="text"
           value={followUp}
           onChange={(e) => setFollowUp(e.target.value)}
