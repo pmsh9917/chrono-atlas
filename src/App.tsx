@@ -1,16 +1,22 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import type { FeatureCollection } from 'geojson';
+import { Compass, X, Trophy, CheckCircle2 } from 'lucide-react';
 import type {
   HistoricalEvent,
   EventCategory,
   RegionId,
   MapSnapshotMeta,
   ClickedLocationContext,
+  WorldviewMode,
+  EduLevel,
+  MapQuest,
+  PlayerProgress,
 } from './types/history';
-import { PROLOGUE_STAGES } from './data/prologue';
+import { getPrologueStages } from './data/prologue';
 import { HISTORICAL_ACTIONS } from './data/historicalActions';
+import { COLLECTIBLE_CARDS } from './data/questsAndQuizzes';
 import {
-  ALL_EVENTS,
+  getEventsByWorldview,
   REGION_META,
   CATEGORY_META,
   getEventsForTime,
@@ -28,7 +34,13 @@ import {
   type PolityFeature,
   type PolityFeatureCollection,
 } from './services/mapLoader';
-import { getStoredGeminiKey } from './services/geminiService';
+import { hasLiveAiConnection } from './services/geminiService';
+import {
+  loadEduPreferences,
+  saveEduPreferences,
+  loadPlayerProgress,
+  savePlayerProgress,
+} from './services/progressService';
 import {
   SLIDER_MAX,
   TIMELINE_START_YEAR,
@@ -42,6 +54,7 @@ import { TopHud } from './components/TopHud';
 import { TimelineDock } from './components/TimelineDock';
 import { InspectorDrawer, type DrawerMode } from './components/InspectorDrawer';
 import { SettingsModal } from './components/SettingsModal';
+import { GameHubModal } from './components/GameHubModal';
 
 const CATEGORY_LIST: (EventCategory | 'all')[] = [
   'all',
@@ -53,11 +66,26 @@ const CATEGORY_LIST: (EventCategory | 'all')[] = [
   'economy',
 ];
 
-// 폰에서는 정보창이 지도 전체를 덮으므로, 연도 이동만으로는 저절로 열지 않는다
-const isWideScreen = () => window.innerWidth >= 768;
+const isWideScreen = () => typeof window === 'undefined' || window.innerWidth >= 1024;
 
 export function App() {
-  // Start at Creation Prologue Stage 0 (천지창조)
+  // Persisted Education Preferences (교과서 vs 창조·성경사, 초등 vs 중등·한능검 vs 심화)
+  const [worldview, setWorldview] = useState<WorldviewMode>(() => loadEduPreferences().worldview);
+  const [eduLevel, setEduLevel] = useState<EduLevel>(() => loadEduPreferences().eduLevel);
+
+  // Gamified Exploration Progress (XP, Quests, Quizzes, Hero Cards)
+  const [progress, setProgress] = useState<PlayerProgress>(() => loadPlayerProgress());
+  const [gameHubOpen, setGameHubOpen] = useState<boolean>(false);
+  const [gameHubTab, setGameHubTab] = useState<'quests' | 'quiz' | 'cards'>('quests');
+  const [activeQuest, setActiveQuest] = useState<MapQuest | null>(null);
+  const [questFoundIds, setQuestFoundIds] = useState<string[]>([]);
+  const [celebrationToast, setCelebrationToast] = useState<{
+    title: string;
+    detail: string;
+    cardId?: string;
+  } | null>(null);
+
+  // Start at Prologue Stage 0
   const [sliderPos, setSliderPos] = useState<number>(8);
   const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -67,7 +95,7 @@ export function App() {
   const [scope, setScope] = useState<'all' | 'korea' | 'world'>('all');
   const [categoryFilter, setCategoryFilter] = useState<EventCategory | 'all'>('all');
 
-  // Map data state (50m fast initial + 10m ultra-sharp zoom-in upgrade!)
+  // Map data state
   const [manifest, setManifest] = useState<MapSnapshotMeta[]>([]);
   const [baseLand, setBaseLand] = useState<FeatureCollection | null>(null);
   const [highResLand, setHighResLand] = useState<FeatureCollection | null>(null);
@@ -82,23 +110,34 @@ export function App() {
   const [clickedCoord, setClickedCoord] = useState<{ lng: number; lat: number } | null>(null);
   const [cameraTarget, setCameraTarget] = useState<CameraTarget | null>(null);
 
-  // Gemini Settings
+  // AI Settings
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
-  const [hasGeminiKey, setHasGeminiKey] = useState<boolean>(() => getStoredGeminiKey().length > 0);
+  const [hasLiveAi, setHasLiveAi] = useState<boolean>(() => hasLiveAiConnection());
+
+  // Persist prefs & progress
+  useEffect(() => {
+    saveEduPreferences({ worldview, eduLevel });
+  }, [worldview, eduLevel]);
+
+  useEffect(() => {
+    savePlayerProgress(progress);
+  }, [progress]);
+
+  const prologueStages = useMemo(() => getPrologueStages(worldview), [worldview]);
+  const worldviewEvents = useMemo(() => getEventsByWorldview(worldview), [worldview]);
 
   const timelinePos = useMemo(() => sliderToPosition(sliderPos), [sliderPos]);
   const mode = timelinePos.mode;
   const prologueStageIndex = mode === 'prologue' ? timelinePos.stageIndex : 0;
-  const prologueStage = mode === 'prologue' ? PROLOGUE_STAGES[prologueStageIndex] : null;
+  const prologueStage = mode === 'prologue' ? prologueStages[prologueStageIndex] : null;
   const currentYear = mode === 'history' ? timelinePos.year : -10000;
 
-  // Load manifest + 50m base land immediately, then preload 10m ultra-high-res land cleanly in background
+  // Load manifest + 50m base land immediately, preload 10m high-res land
   useEffect(() => {
     loadManifest().then(setManifest).catch(console.error);
     loadBaseLand()
       .then((land) => {
         setBaseLand(land);
-        // Preload ultra-high-res 1:10M coastlines smoothly after initial paint
         setTimeout(() => {
           loadHighResLand().then(setHighResLand).catch(() => {});
         }, 1200);
@@ -115,7 +154,7 @@ export function App() {
     [highResLand]
   );
 
-  // Load matching historical border TopoJSON whenever snapshot target changes
+  // Load historical border TopoJSON
   useEffect(() => {
     if (mode !== 'history' || manifest.length === 0) return;
     const target = pickSnapshotForYear(manifest, currentYear);
@@ -178,13 +217,18 @@ export function App() {
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying]);
 
-  // Active events for current year/month
+  // Active events for current year/month (plus always include active quest target events so kids can spot & click them!)
   const activeEvents = useMemo(() => {
     if (mode !== 'history') return [];
-    return getEventsForTime(currentYear, selectedMonth, scope, categoryFilter);
-  }, [mode, currentYear, selectedMonth, scope, categoryFilter]);
+    const base = getEventsForTime(currentYear, selectedMonth, scope, categoryFilter, worldview);
+    if (!activeQuest) return base;
+    const baseIds = new Set(base.map((e) => e.id));
+    const extraQuestEvents = worldviewEvents.filter(
+      (e) => activeQuest.targetEventIds.includes(e.id) && !baseIds.has(e.id)
+    );
+    return [...extraQuestEvents, ...base];
+  }, [mode, currentYear, selectedMonth, scope, categoryFilter, worldview, activeQuest, worldviewEvents]);
 
-  // Active animated historical actions (wars, invasions, revolutions, collapses, voyages)
   const activeActions = useMemo(() => {
     if (mode !== 'history') return [];
     const margin = currentYear < 1500 ? 8 : currentYear < 1900 ? 2 : 1;
@@ -205,12 +249,147 @@ export function App() {
     [flyTo]
   );
 
+  const showToast = useCallback((title: string, detail: string, cardId?: string) => {
+    setCelebrationToast({ title, detail, cardId });
+  }, []);
+
+  // Auto-dismiss celebration toast after 5s
+  useEffect(() => {
+    if (!celebrationToast) return;
+    const timer = setTimeout(() => setCelebrationToast(null), 5500);
+    return () => clearTimeout(timer);
+  }, [celebrationToast]);
+
+  // Record discovered event + check active quest completion + bonus card unlock!
+  const recordEventDiscovery = useCallback(
+    (ev: HistoricalEvent) => {
+      setProgress((prev) => {
+        const alreadyDiscovered = prev.discoveredEventIds.includes(ev.id);
+        const nextDiscovered = alreadyDiscovered
+          ? prev.discoveredEventIds
+          : [...prev.discoveredEventIds, ev.id];
+        const bonusXp = alreadyDiscovered ? 0 : 8;
+
+        // Every 5 unique events discovered unlocks a locked R/SR hero card automatically!
+        let nextCards = prev.unlockedCardIds;
+        if (!alreadyDiscovered && nextDiscovered.length % 5 === 0) {
+          const lockedBonus = COLLECTIBLE_CARDS.find(
+            (c) =>
+              !prev.unlockedCardIds.includes(c.id) &&
+              (worldview === 'creation' || c.region !== 'bible')
+          );
+          if (lockedBonus) {
+            nextCards = [...prev.unlockedCardIds, lockedBonus.id];
+            setTimeout(() => {
+              showToast(
+                `🎉 새 영웅 카드 획득: ${lockedBonus.emoji} ${lockedBonus.name}!`,
+                `역사 사건 ${nextDiscovered.length}개 탐험 달성 보상으로 도감에 등록되었어요!`,
+                lockedBonus.id
+              );
+            }, 150);
+          }
+        }
+
+        return {
+          ...prev,
+          xp: prev.xp + bonusXp,
+          discoveredEventIds: nextDiscovered,
+          unlockedCardIds: nextCards,
+        };
+      });
+
+      // Check Active Map Quest progress
+      if (activeQuest && activeQuest.targetEventIds.includes(ev.id)) {
+        setQuestFoundIds((prevFound) => {
+          if (prevFound.includes(ev.id)) return prevFound;
+          const nextFound = [...prevFound, ev.id];
+          if (nextFound.length >= activeQuest.targetEventIds.length) {
+            const rewardCard = COLLECTIBLE_CARDS.find((c) => c.id === activeQuest.rewardCardId);
+            setProgress((prev) => ({
+              ...prev,
+              xp: prev.xp + (prev.completedQuestIds.includes(activeQuest.id) ? 20 : activeQuest.rewardXp),
+              completedQuestIds: prev.completedQuestIds.includes(activeQuest.id)
+                ? prev.completedQuestIds
+                : [...prev.completedQuestIds, activeQuest.id],
+              unlockedCardIds: prev.unlockedCardIds.includes(activeQuest.rewardCardId)
+                ? prev.unlockedCardIds
+                : [...prev.unlockedCardIds, activeQuest.rewardCardId],
+            }));
+            setTimeout(() => {
+              showToast(
+                `🏆 미션 클리어! [${activeQuest.badgeName}]`,
+                rewardCard
+                  ? `+${activeQuest.rewardXp} XP & ${rewardCard.emoji} ${rewardCard.name} (${rewardCard.rarity}) 카드 획득!`
+                  : `+${activeQuest.rewardXp} XP 획득!`,
+                activeQuest.rewardCardId
+              );
+            }, 150);
+            setActiveQuest(null);
+            return [];
+          }
+          return nextFound;
+        });
+      }
+    },
+    [activeQuest, worldview, showToast]
+  );
+
+  const handleStartQuest = useCallback(
+    (quest: MapQuest) => {
+      setIsPlaying(false);
+      setActiveQuest(quest);
+      setQuestFoundIds([]);
+      setSelectedMonth(null);
+      setScope('all');
+      setCategoryFilter('all');
+      setSliderPos(yearToSlider(quest.targetYear));
+      setDrawerMode('feed');
+      handleFocusRegion(quest.focusRegion);
+    },
+    [handleFocusRegion]
+  );
+
+  const handleSolveQuiz = useCallback(
+    (quizId: string, rewardXp: number) => {
+      setProgress((prev) => {
+        const isNew = !prev.solvedQuizIds.includes(quizId);
+        const nextSolved = isNew ? [...prev.solvedQuizIds, quizId] : prev.solvedQuizIds;
+        let nextCards = prev.unlockedCardIds;
+        // Unlock a new hero card every 3 newly solved quizzes!
+        if (isNew && nextSolved.length % 3 === 0) {
+          const nextLocked = COLLECTIBLE_CARDS.find(
+            (c) =>
+              !prev.unlockedCardIds.includes(c.id) &&
+              (worldview === 'creation' || c.region !== 'bible')
+          );
+          if (nextLocked) {
+            nextCards = [...prev.unlockedCardIds, nextLocked.id];
+            setTimeout(() => {
+              showToast(
+                `🎴 퀴즈 보상 카드 획득: ${nextLocked.emoji} ${nextLocked.name}!`,
+                `퀴즈 ${nextSolved.length}문제 정답 달성! 인물 도감에서 확인해 보세요.`,
+                nextLocked.id
+              );
+            }, 150);
+          }
+        }
+        return {
+          ...prev,
+          xp: prev.xp + (isNew ? rewardXp : 5),
+          solvedQuizIds: nextSolved,
+          unlockedCardIds: nextCards,
+        };
+      });
+    },
+    [worldview, showToast]
+  );
+
   const handleSliderChange = useCallback((pos: number) => {
     setSelectedMonth(null);
     setSliderPos(pos);
   }, []);
 
-  // Re-resolve clicked location's polity & time-synced events dynamically whenever user moves time!
+  // Re-resolve clicked location's polity & time-synced events dynamically
   useEffect(() => {
     if (mode !== 'history' || drawerMode !== 'location' || !clickedCoord || !polities) return;
     const hit = findPolityAtPoint(polities, clickedCoord.lng, clickedCoord.lat);
@@ -219,7 +398,7 @@ export function App() {
     const isNearKorea =
       clickedCoord.lat >= 33 && clickedCoord.lat <= 43 && clickedCoord.lng >= 124 && clickedCoord.lng <= 131;
     const radiusKm = isNearKorea ? 680 : 1450;
-    const locationTimeline = getEventsNearLocation(clickedCoord.lat, clickedCoord.lng, radiusKm);
+    const locationTimeline = getEventsNearLocation(clickedCoord.lat, clickedCoord.lng, radiusKm, worldview);
     const timeWin = currentYear < 0 ? 180 : currentYear < 1500 ? 100 : currentYear < 1900 ? 35 : 10;
     const nearbyEventsAtTime = locationTimeline
       .filter((e) => Math.abs(e.year - currentYear) <= timeWin)
@@ -236,7 +415,7 @@ export function App() {
       nearbyEventsAtTime,
       locationTimeline,
     });
-  }, [mode, drawerMode, clickedCoord, polities, currentYear]);
+  }, [mode, drawerMode, clickedCoord, polities, currentYear, worldview]);
 
   const handleJumpToYearMonth = useCallback((year: number, month: number | null) => {
     setIsPlaying(false);
@@ -257,13 +436,16 @@ export function App() {
     if (isWideScreen()) setDrawerOpen(true);
   }, []);
 
-  const handlePreviewLocationEvent = useCallback((ev: HistoricalEvent) => {
-    setIsPlaying(false);
-    setSliderPos(yearToSlider(ev.year));
-    setSelectedMonth(ev.month ?? null);
-    setSelectedEvent(ev);
-    // Keep drawer in 'location' mode so user stays in "이 땅의 역사 흐름" while watching the map morph!
-  }, []);
+  const handlePreviewLocationEvent = useCallback(
+    (ev: HistoricalEvent) => {
+      setIsPlaying(false);
+      setSliderPos(yearToSlider(ev.year));
+      setSelectedMonth(ev.month ?? null);
+      setSelectedEvent(ev);
+      recordEventDiscovery(ev);
+    },
+    [recordEventDiscovery]
+  );
 
   const handlePlayLocationHistory = useCallback((startYear: number) => {
     setSelectedMonth(null);
@@ -283,8 +465,9 @@ export function App() {
       setDrawerMode('event');
       setDrawerOpen(true);
       flyTo(ev.lng, ev.lat, ev.region === 'korea' ? 6.5 : 3.6);
+      recordEventDiscovery(ev);
     },
-    [flyTo]
+    [flyTo, recordEventDiscovery]
   );
 
   const handleMapLocationClick = useCallback(
@@ -304,7 +487,7 @@ export function App() {
       const isNearKorea = lat >= 33 && lat <= 43 && lng >= 124 && lng <= 131;
       const radiusKm = isNearKorea ? 680 : 1450;
 
-      const locationTimeline = getEventsNearLocation(lat, lng, radiusKm);
+      const locationTimeline = getEventsNearLocation(lat, lng, radiusKm, worldview);
       const timeWin = currentYear < 0 ? 180 : currentYear < 1500 ? 100 : currentYear < 1900 ? 35 : 10;
       const nearbyEventsAtTime = locationTimeline
         .filter((e) => Math.abs(e.year - currentYear) <= timeWin)
@@ -325,7 +508,7 @@ export function App() {
       setDrawerMode('location');
       setDrawerOpen(true);
     },
-    [mode, currentYear]
+    [mode, currentYear, worldview]
   );
 
   const handleStepTime = useCallback(
@@ -334,7 +517,7 @@ export function App() {
       if (mode === 'prologue') {
         const nextStage = prologueStageIndex + direction;
         if (nextStage < 0) return;
-        if (nextStage >= PROLOGUE_STAGES.length) {
+        if (nextStage >= prologueStages.length) {
           setSliderPos(yearToSlider(-2333));
           setDrawerMode('feed');
         } else {
@@ -353,7 +536,6 @@ export function App() {
           nextM = 12;
           nextY -= 1;
         }
-        // 양 끝에서 연도만 자르면 12월 다음이 같은 해 1월이 되어 거꾸로 간다
         if (nextY > 2026 || nextY < TIMELINE_START_YEAR) return;
         if (nextY === 0) nextY = direction > 0 ? 1 : -1;
         setSelectedMonth(nextM);
@@ -362,22 +544,24 @@ export function App() {
       }
 
       if (direction > 0) {
-        const nextEv = ALL_EVENTS.find((e) => e.year > currentYear);
+        const nextEv = worldviewEvents.find((e) => e.year > currentYear);
         if (nextEv) {
           setSliderPos(yearToSlider(nextEv.year));
         } else {
           setSliderPos(SLIDER_MAX);
         }
       } else {
-        const prevEv = [...ALL_EVENTS].reverse().find((e) => e.year < currentYear && e.year >= TIMELINE_START_YEAR);
+        const prevEv = [...worldviewEvents]
+          .reverse()
+          .find((e) => e.year < currentYear && e.year >= TIMELINE_START_YEAR);
         if (prevEv) {
           setSliderPos(yearToSlider(prevEv.year));
         } else {
-          setSliderPos(prologueStageToSlider(PROLOGUE_STAGES.length - 1));
+          setSliderPos(prologueStageToSlider(prologueStages.length - 1));
         }
       }
     },
-    [mode, prologueStageIndex, selectedMonth, currentYear]
+    [mode, prologueStageIndex, prologueStages.length, selectedMonth, currentYear, worldviewEvents]
   );
 
   useEffect(() => {
@@ -399,13 +583,14 @@ export function App() {
       } else if (e.key.toLowerCase() === 'g') {
         handleFocusRegion('global');
       } else if (e.code === 'Escape') {
-        if (settingsOpen) setSettingsOpen(false);
+        if (gameHubOpen) setGameHubOpen(false);
+        else if (settingsOpen) setSettingsOpen(false);
         else setDrawerOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleStepTime, handleFocusRegion, settingsOpen]);
+  }, [handleStepTime, handleFocusRegion, settingsOpen, gameHubOpen]);
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#050811] text-slate-100">
@@ -439,17 +624,81 @@ export function App() {
         selectedMonth={selectedMonth}
         snapshotYear={currentSnapshotMeta?.year ?? null}
         scope={scope}
+        worldview={worldview}
+        eduLevel={eduLevel}
+        progress={progress}
         onScopeChange={setScope}
+        onWorldviewChange={(w) => setWorldview(w)}
+        onEduLevelChange={(l) => setEduLevel(l)}
         onFocusRegion={handleFocusRegion}
         onSelectSearchEvent={(ev) => handleSelectEvent(ev, true)}
-        hasGeminiKey={hasGeminiKey}
+        onOpenGameHub={() => {
+          setGameHubTab('quests');
+          setGameHubOpen(true);
+        }}
+        hasGeminiKey={hasLiveAi}
         onOpenSettings={() => setSettingsOpen(true)}
         drawerOpen={drawerOpen}
         onToggleDrawer={() => setDrawerOpen((o) => !o)}
       />
 
+      {/* Active Map Quest Tracker Floating Pill */}
+      {activeQuest && (
+        <div className="fixed left-1/2 -translate-x-1/2 top-[76px] z-30 w-[calc(100vw-32px)] max-w-lg">
+          <div className="atlas-glass rounded-2xl px-4 py-2.5 border border-amber-400/50 bg-gradient-to-r from-amber-950/70 via-slate-950/90 to-cyan-950/70 shadow-2xl flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs font-extrabold text-amber-300">
+                <Compass className="w-4 h-4 shrink-0 animate-spin" style={{ animationDuration: '8s' }} />
+                <span className="truncate">{activeQuest.title}</span>
+                <span className="px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 font-mono-num text-[11px] shrink-0">
+                  {questFoundIds.length} / {activeQuest.targetEventIds.length}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-200 mt-0.5">{activeQuest.hint}</p>
+            </div>
+            <button
+              onClick={() => {
+                setActiveQuest(null);
+                setQuestFoundIds([]);
+              }}
+              className="w-6 h-6 rounded-lg hover:bg-slate-800 flex items-center justify-center text-slate-400 hover:text-white cursor-pointer shrink-0"
+              title="미션 중단"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Celebration Toast when completing quest or unlocking Hero Card */}
+      {celebrationToast && (
+        <div className="fixed left-1/2 -translate-x-1/2 top-[134px] z-50 w-[calc(100vw-32px)] max-w-md">
+          <div className="atlas-glass rounded-2xl p-4 border border-emerald-400/60 bg-gradient-to-r from-emerald-950/85 via-slate-950/95 to-amber-950/85 shadow-2xl flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <CheckCircle2 className="w-7 h-7 text-emerald-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-sm font-extrabold text-white">{celebrationToast.title}</div>
+                <div className="text-xs text-emerald-100/90 mt-0.5">{celebrationToast.detail}</div>
+              </div>
+            </div>
+            <button
+              onClick={() => {
+                setCelebrationToast(null);
+                setGameHubTab('cards');
+                setGameHubOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-[11px] shrink-0 flex items-center gap-1 cursor-pointer"
+            >
+              <Trophy className="w-3.5 h-3.5" />
+              도감 보기
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Category Filter Pills (History Mode) */}
       {mode === 'history' && (
-        <div className="fixed left-4 top-[82px] z-20 hidden md:flex items-center gap-1 atlas-glass-soft rounded-xl p-1">
+        <div className="fixed left-4 top-[78px] z-20 hidden md:flex items-center gap-1 atlas-glass-soft rounded-xl p-1">
           {CATEGORY_LIST.map((cat) => {
             const active = categoryFilter === cat;
             const meta = cat === 'all' ? null : CATEGORY_META[cat];
@@ -482,11 +731,13 @@ export function App() {
         currentYear={currentYear}
         selectedMonth={selectedMonth}
         isPlaying={isPlaying}
+        worldview={worldview}
+        eduLevel={eduLevel}
         prologueStage={prologueStage}
         activeEvents={activeEvents}
         selectedEvent={selectedEvent}
         clickedLocation={clickedLocation}
-        hasGeminiKey={hasGeminiKey}
+        hasGeminiKey={hasLiveAi}
         onClose={() => setDrawerOpen(false)}
         onSwitchToFeed={() => setDrawerMode('feed')}
         onSelectEvent={handleSelectEvent}
@@ -505,6 +756,7 @@ export function App() {
       <TimelineDock
         sliderPos={sliderPos}
         mode={mode}
+        worldview={worldview}
         prologueStageIndex={prologueStageIndex}
         currentYear={currentYear}
         selectedMonth={selectedMonth}
@@ -518,10 +770,23 @@ export function App() {
         onStepTime={handleStepTime}
       />
 
+      <GameHubModal
+        open={gameHubOpen}
+        initialTab={gameHubTab}
+        eduLevel={eduLevel}
+        worldview={worldview}
+        progress={progress}
+        activeQuestId={activeQuest?.id || null}
+        onClose={() => setGameHubOpen(false)}
+        onStartQuest={handleStartQuest}
+        onSolveQuiz={handleSolveQuiz}
+        onJumpToEvent={(ev) => handleSelectEvent(ev, true)}
+      />
+
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        onKeyUpdated={setHasGeminiKey}
+        onKeyUpdated={setHasLiveAi}
       />
     </div>
   );

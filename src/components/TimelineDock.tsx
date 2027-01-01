@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Play,
   Pause,
@@ -8,7 +8,8 @@ import {
   Gauge,
   Sparkles,
 } from 'lucide-react';
-import { ERA_BANDS, PROLOGUE_STAGES } from '../data/prologue';
+import type { WorldviewMode } from '../types/history';
+import { getEraBands, getPrologueStages } from '../data/prologue';
 import {
   SLIDER_MAX,
   PROLOGUE_SLIDER_MAX,
@@ -19,6 +20,7 @@ import {
 interface TimelineDockProps {
   sliderPos: number;
   mode: 'prologue' | 'history';
+  worldview: WorldviewMode;
   prologueStageIndex: number;
   currentYear: number;
   selectedMonth: number | null;
@@ -37,6 +39,7 @@ const SPEEDS = [0.25, 0.5, 1, 2, 5, 10];
 export const TimelineDock: React.FC<TimelineDockProps> = ({
   sliderPos,
   mode,
+  worldview,
   prologueStageIndex,
   currentYear,
   selectedMonth,
@@ -52,6 +55,9 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
   const [eraSign, setEraSign] = useState<'BC' | 'AD'>(currentYear < 0 ? 'BC' : 'AD');
   const [yearInput, setYearInput] = useState<string>(String(Math.abs(currentYear)));
 
+  const eraBands = useMemo(() => getEraBands(worldview), [worldview]);
+  const prologueStages = useMemo(() => getPrologueStages(worldview), [worldview]);
+
   useEffect(() => {
     if (mode === 'history') {
       setEraSign(currentYear < 0 ? 'BC' : 'AD');
@@ -63,7 +69,10 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
     e.preventDefault();
     const parsed = parseInt(yearInput.replace(/[^0-9]/g, ''), 10);
     if (Number.isNaN(parsed)) return;
-    let targetYear = eraSign === 'BC' ? -Math.min(3000, Math.max(1, parsed)) : Math.min(2026, Math.max(1, parsed));
+    let targetYear =
+      eraSign === 'BC'
+        ? -Math.min(3000, Math.max(1, parsed))
+        : Math.min(2026, Math.max(1, parsed));
     if (targetYear === 0) targetYear = 1;
     onJumpToYearMonth(targetYear, selectedMonth);
   };
@@ -77,15 +86,14 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
   const activeEraId =
     mode === 'prologue'
       ? 'prologue'
-      : ERA_BANDS.find((b) => !b.isPrologue && currentYear >= b.startYear && currentYear <= b.endYear)?.id ||
+      : eraBands.find((b) => !b.isPrologue && currentYear >= b.startYear && currentYear <= b.endYear)?.id ||
         'contemporary';
 
   return (
-    <div className="pointer-events-none fixed bottom-0 left-0 right-0 z-30 p-3 md:p-4 flex justify-center">
-      <div className="pointer-events-auto w-full max-w-6xl atlas-glass rounded-2xl px-3.5 md:px-5 py-3 flex flex-col gap-2.5">
+    <div className="pointer-events-none fixed bottom-0 left-0 right-0 z-30 p-2.5 md:p-3.5 flex justify-center">
+      <div className="pointer-events-auto w-full max-w-6xl atlas-glass rounded-2xl px-3.5 md:px-5 py-2.5 flex flex-col gap-2">
         {/* Top Row: Play Controls + Speed + Direct Year/Month Picker */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Playback Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => onStepTime(-1)}
@@ -98,15 +106,14 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
             <button
               onClick={onTogglePlay}
               title="시간 재생 / 일시정지 (Space)"
-              className={`h-9 px-3 sm:px-4 shrink-0 whitespace-nowrap rounded-xl font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-lg ${
+              className={`h-9 px-4 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-lg ${
                 isPlaying
                   ? 'bg-amber-500/90 hover:bg-amber-400 text-slate-950 shadow-amber-500/25'
                   : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-cyan-500/25'
               }`}
             >
               {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current" />}
-              <span className="sm:hidden">{isPlaying ? '정지' : '재생'}</span>
-              <span className="hidden sm:inline">{isPlaying ? '일시정지' : '시간 흐르기'}</span>
+              <span>{isPlaying ? '일시정지' : '시간 흐르기'}</span>
             </button>
 
             <button
@@ -117,14 +124,13 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
               <SkipForward className="w-3.5 h-3.5" />
             </button>
 
-            {/* Speed Selector */}
-            <div className="sm:ml-1 flex items-center sm:gap-1 bg-slate-900/80 border border-slate-700/60 rounded-xl px-1 sm:px-2 py-1">
-              <Gauge className="w-3.5 h-3.5 text-cyan-400 hidden sm:block" />
+            <div className="ml-1 flex items-center gap-0.5 bg-slate-900/80 border border-slate-700/60 rounded-xl px-1.5 py-1">
+              <Gauge className="w-3.5 h-3.5 text-cyan-400 hidden sm:block mr-0.5" />
               {SPEEDS.map((sp) => (
                 <button
                   key={sp}
                   onClick={() => onSpeedChange(sp)}
-                  className={`px-1 sm:px-1.5 py-0.5 rounded-md text-[11px] font-mono-num transition cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded-md text-[11px] font-mono-num transition cursor-pointer ${
                     speed === sp
                       ? 'bg-cyan-500/30 text-cyan-200 font-bold'
                       : 'text-slate-400 hover:text-slate-200'
@@ -136,7 +142,6 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
             </div>
           </div>
 
-          {/* Direct Year / Month Selector */}
           <form onSubmit={applyYearSubmit} className="flex items-center gap-1.5">
             <div className="flex items-center bg-slate-900/85 border border-slate-700/70 rounded-xl px-2 py-1 gap-1.5">
               <Calendar className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
@@ -159,7 +164,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
                 inputMode="numeric"
                 value={yearInput}
                 onChange={(e) => setYearInput(e.target.value)}
-                className="w-14 bg-transparent text-xs font-mono-num text-white text-center focus:outline-none border-b border-slate-700 focus:border-cyan-400"
+                className="w-12 bg-transparent text-xs font-mono-num text-white text-center focus:outline-none border-b border-slate-700 focus:border-cyan-400"
                 aria-label="연도 입력"
               />
               <span className="text-[11px] text-slate-400">년</span>
@@ -192,10 +197,12 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
 
         {/* Middle Row: Master Non-Linear Timeline Slider */}
         <div className="relative pt-1 pb-0.5">
-          {/* Colored era background bar behind slider */}
           <div className="pointer-events-none absolute left-0 right-0 top-[11px] h-1.5 rounded-full overflow-hidden flex opacity-60">
             <div
-              style={{ width: `${(PROLOGUE_SLIDER_MAX / SLIDER_MAX) * 100}%`, backgroundColor: '#fbbf24' }}
+              style={{
+                width: `${(PROLOGUE_SLIDER_MAX / SLIDER_MAX) * 100}%`,
+                backgroundColor: worldview === 'textbook' ? '#38bdf8' : '#fbbf24',
+              }}
             />
             <div style={{ width: '14%', backgroundColor: '#f59e0b' }} />
             <div style={{ width: '16%', backgroundColor: '#ef4444' }} />
@@ -216,9 +223,10 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
             aria-label="역사 타임라인 슬라이더"
           />
 
-          {/* Key Milestone Tick Labels */}
           <div className="flex justify-between text-[10px] font-mono-num text-slate-400 px-0.5 mt-0.5">
-            <span className="text-amber-300 font-semibold">천지창조</span>
+            <span className={worldview === 'textbook' ? 'text-sky-300 font-semibold' : 'text-amber-300 font-semibold'}>
+              {worldview === 'textbook' ? '구석기·선사' : '천지창조'}
+            </span>
             <span>BC 3000</span>
             <span>BC 500</span>
             <span>AD 500</span>
@@ -229,9 +237,9 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
           </div>
         </div>
 
-        {/* Bottom Row: Era Quick-Jump Pills (or Prologue Sub-steps when in prologue) */}
+        {/* Bottom Row: Era Quick-Jump Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          {ERA_BANDS.map((band) => {
+          {eraBands.map((band) => {
             const active = activeEraId === band.id;
             return (
               <button
@@ -271,14 +279,14 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
 
           {mode === 'prologue' && (
             <div className="ml-auto flex items-center gap-1 pl-2 border-l border-slate-700/60 shrink-0">
-              <Sparkles className="w-3 h-3 text-purple-400" />
-              {PROLOGUE_STAGES.map((st, idx) => (
+              <Sparkles className="w-3 h-3 text-amber-400" />
+              {prologueStages.map((st, idx) => (
                 <button
                   key={st.id}
                   onClick={() => onSliderChange(prologueStageToSlider(idx))}
                   className={`px-2 py-0.5 rounded text-[10px] transition cursor-pointer ${
                     idx === prologueStageIndex
-                      ? 'bg-purple-500/35 text-purple-200 font-bold'
+                      ? 'bg-amber-500/30 text-amber-200 font-bold'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >

@@ -1,18 +1,47 @@
-import type { HistoricalEvent, EventCategory, RegionId } from '../types/history';
+import type { HistoricalEvent, EventCategory, RegionId, WorldviewMode } from '../types/history';
 import { KOREA_EVENTS } from './koreaEvents';
 import { WORLD_EVENTS } from './worldEvents';
 import { MORE_EVENTS } from './moreEvents';
 import { MEGA_HISTORY_EVENTS } from './megaHistoryEvents';
+import { BIBLICAL_EVENTS } from './biblicalEvents';
+import { TEXTBOOK_KOREA_ANCIENT } from './textbookKoreaAncient';
+import { TEXTBOOK_KOREA_MODERN } from './textbookKoreaModern';
+import { TEXTBOOK_WORLD_ANCIENT_MEDIEVAL } from './textbookWorldAncientMedieval';
+import { TEXTBOOK_WORLD_MODERN } from './textbookWorldModern';
+import { TEXTBOOK_CHRONICLE_PACK } from './textbookChroniclePack';
+import { TEXTBOOK_CHRONICLE_PACK_2 } from './textbookChroniclePack2';
 
-export const ALL_EVENTS: HistoricalEvent[] = [
+// Deduplicate cleanly by ID and sort chronologically
+const RAW_ALL: HistoricalEvent[] = [
   ...KOREA_EVENTS,
   ...WORLD_EVENTS,
   ...MORE_EVENTS,
   ...MEGA_HISTORY_EVENTS,
-].sort((a, b) => {
+  ...BIBLICAL_EVENTS,
+  ...TEXTBOOK_KOREA_ANCIENT,
+  ...TEXTBOOK_KOREA_MODERN,
+  ...TEXTBOOK_WORLD_ANCIENT_MEDIEVAL,
+  ...TEXTBOOK_WORLD_MODERN,
+  ...TEXTBOOK_CHRONICLE_PACK,
+  ...TEXTBOOK_CHRONICLE_PACK_2,
+];
+
+const seenIds = new Set<string>();
+export const ALL_EVENTS: HistoricalEvent[] = RAW_ALL.filter((ev) => {
+  if (seenIds.has(ev.id)) return false;
+  seenIds.add(ev.id);
+  return true;
+}).sort((a, b) => {
   if (a.year !== b.year) return a.year - b.year;
   return (a.month ?? 0) - (b.month ?? 0);
 });
+
+export function getEventsByWorldview(worldview: WorldviewMode): HistoricalEvent[] {
+  return ALL_EVENTS.filter((ev) => {
+    if (!ev.worldviewOnly) return true;
+    return ev.worldviewOnly === worldview;
+  });
+}
 
 export const REGION_META: Record<
   RegionId,
@@ -34,7 +63,7 @@ export const CATEGORY_META: Record<
   { label: string; color: string; bg: string; border: string }
 > = {
   creation: {
-    label: '태초·창조',
+    label: '태초·성경사',
     color: '#fbbf24',
     bg: 'rgba(245, 158, 11, 0.16)',
     border: 'rgba(251, 191, 36, 0.45)',
@@ -78,7 +107,8 @@ export const CATEGORY_META: Record<
 };
 
 export function formatYear(year: number, month?: number | null, day?: number): string {
-  const yStr = year < 0 ? `BC ${Math.abs(Math.round(year))}년` : year === 0 ? 'AD 1년' : `AD ${Math.round(year)}년`;
+  const yStr =
+    year < 0 ? `BC ${Math.abs(Math.round(year))}년` : year === 0 ? 'AD 1년' : `AD ${Math.round(year)}년`;
   if (month && month >= 1 && month <= 12) {
     if (day) return `${yStr} ${month}월 ${day}일`;
     return `${yStr} ${month}월`;
@@ -88,24 +118,26 @@ export function formatYear(year: number, month?: number | null, day?: number): s
 
 export function getActiveYearWindow(year: number, hasMonthFilter: boolean): number {
   if (hasMonthFilter) return 0;
-  if (year < -1000) return 260;
-  if (year < 0) return 90;
-  if (year < 1000) return 60;
-  if (year < 1500) return 40;
-  if (year < 1800) return 22;
-  if (year < 1900) return 10;
-  return 4;
+  if (year < -1000) return 220;
+  if (year < 0) return 65;
+  if (year < 1000) return 40;
+  if (year < 1500) return 25;
+  if (year < 1800) return 15;
+  if (year < 1900) return 7;
+  return 3;
 }
 
 export function getEventsForTime(
   year: number,
   month: number | null,
   scope: 'all' | 'korea' | 'world',
-  category: EventCategory | 'all'
+  category: EventCategory | 'all',
+  worldview: WorldviewMode = 'creation'
 ): HistoricalEvent[] {
   const win = getActiveYearWindow(year, month !== null);
 
   return ALL_EVENTS.filter((e) => {
+    if (e.worldviewOnly && e.worldviewOnly !== worldview) return false;
     if (scope === 'korea' && e.region !== 'korea') return false;
     if (scope === 'world' && e.region === 'korea') return false;
     if (category !== 'all' && e.category !== category) return false;
@@ -141,8 +173,15 @@ export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: numb
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-export function getEventsNearLocation(lat: number, lng: number, radiusKm: number): HistoricalEvent[] {
-  return ALL_EVENTS.filter((e) => haversineKm(lat, lng, e.lat, e.lng) <= radiusKm).sort(
-    (a, b) => a.year - b.year
-  );
+export function getEventsNearLocation(
+  lat: number,
+  lng: number,
+  radiusKm: number,
+  worldview: WorldviewMode = 'creation'
+): HistoricalEvent[] {
+  return ALL_EVENTS.filter(
+    (e) =>
+      (!e.worldviewOnly || e.worldviewOnly === worldview) &&
+      haversineKm(lat, lng, e.lat, e.lng) <= radiusKm
+  ).sort((a, b) => a.year - b.year);
 }
